@@ -358,3 +358,24 @@ body[data-mode=present] .pageview { display: none !important; }
 .kpi.stat .st-dot b { font-size: 15px; }
 .kpi.big { min-width: 180px; }
 .kpi.big b { font-size: 30px; white-space: nowrap; }
+/* Funkskizze: Alarmierte Mittel + Ziehen */
+.radio-grid { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 12px; align-items: start; }
+.pool { background: #fff; border-radius: 12px; padding: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); border: 2px dashed transparent; position: sticky; top: 0; max-height: calc(100vh - 170px); overflow-y: auto; }
+.pool.drop-on { border-color: var(--red); background: #fff5f5; }
+.pool-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pool-head b { font-size: 16px; }
+.pool-head .btn { margin-left: auto; }
+.pool-list { display: flex; flex-direction: column; gap: 6px; }
+.pool-card { display: flex; align-items: center; gap: 8px; background: #f5f6f8; border: 1px solid #d5d8de; border-radius: 9px; padding: 6px 8px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+.pool-card div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.pool-card b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-card small { font-size: 11.5px; color: var(--muted); }
+.pool-card .st-dot::before { width: 10px; height: 10px; }
+.dragging { opacity: .35; }
+.radio-svg .unit { touch-action: none; cursor: grab; }
+.radio-svg .col.drop-on .drop-bg, .radio-svg [data-drop="el:"].drop-on rect:first-child { fill: rgba(227,6,19,.08); stroke: #e30613; stroke-width: 3; stroke-dasharray: 8 5; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 3000; pointer-events: none; background: #fff; border-radius: 9px; padding: 6px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.3); display: flex; align-items: center; gap: 8px; max-width: 260px; font-size: 14px; }
+.drag-ghost div { display: flex; flex-direction: column; }
+.drag-ghost small { color: var(--muted); font-size: 11px; }
+@media (max-width: 900px) { .radio-grid { grid-template-columns: 1fr; } .pool { position: static; max-height: none; } .pool-list { flex-direction: row; flex-wrap: wrap; } .pool-card { width: calc(50% - 3px); } }
+.pool-head .btn { white-space: nowrap; }
