@@ -4,7 +4,7 @@ import { symbolSVG, symbolInner, symbolById } from './symbols.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { openPalette, wireRadios } from './mapmode.js';
-import { outerWallIds, roomArea, nextRoomNr, listRooms, roomLabel } from './rooms.js';
+import { outerWallIds, roomArea, roomRegion, roomAt, nextRoomNr, listRooms, roomLabel, SEARCH } from './rooms.js';
 import {
   $, $$, uid, esc, rdp, segDist, segProj, pathLen, dist, clamp, sheet, promptDlg, confirmDlg, toast,
   shareOrDownload, loadImage, svgDataUrl, safeName, fmtDateTime,
@@ -20,6 +20,7 @@ const TOOLS = [
   { id: 'window', icon: 'window', label: 'Fenster' },
   { id: 'stairs', icon: 'stairs', label: 'Treppe' },
   { id: 'room', icon: 'room', label: 'Raum' },
+  { id: 'search', icon: 'search', label: 'Durchsucht' },
   { id: 'text', icon: 'text', label: 'Text' },
   { id: 'symbol', icon: 'symbol', label: 'Zeichen' },
   { id: 'eraser', icon: 'eraser', label: 'Radierer' },
@@ -92,6 +93,7 @@ function setTool(t) {
     window: 'Auf eine Wand tippen, um ein Fenster zu setzen',
     stairs: 'Tippen, um eine Treppe zu setzen',
     room: 'In einen Raum tippen, um ihn zu nummerieren und zu benennen',
+    search: 'Raum antippen: nicht → 1× → 2× durchsucht (nochmal tippen setzt zurück)',
     text: 'Tippen, um einen Text zu setzen',
     symbol: placingSym ? `<span class="chip-sym">${symbolSVG(placingSym)}</span> ${esc(symbolById(placingSym).name)}: tippen zum Setzen` : '',
     eraser: 'Über Elemente wischen, um sie zu löschen',
@@ -150,6 +152,8 @@ export function render() {
     <g id="fPreview"></g>`;
   renderTabs();
   renderCompass();
+  const rms = fl.items.filter(i => i.type === 'room'), cap = $('#floorView .pres-cap');
+  if (cap) cap.innerHTML = `Innenansicht ${esc(fl.name)}${rms.length ? ` · <span class="srch s0">${rms.filter(r => !r.search?.n).length} offen</span> <span class="srch s1">${rms.filter(r => r.search?.n === 1).length} einmal</span> <span class="srch s2">${rms.filter(r => r.search?.n === 2).length} zweimal</span>` : ''}`;
   $$('#floorTools [data-act=dims]').forEach(b => b.classList.toggle('on', prefs.dims));
   $$('#floorTools [data-act=ghost]').forEach(b => b.classList.toggle('on', prefs.ghost));
   $('#floorTools [data-act=convert]').classList.toggle('pulse', fl.sketch.length > 0);
@@ -238,7 +242,9 @@ function itemSVG(it, isSel, fl) {
     const lines = [it.name ? [it.name, fs, 700] : null, [it.nr, fs * (it.name ? 0.72 : 1), it.name ? 600 : 700], a ? [a.toFixed(1).replace('.', ',') + ' m²', fs * 0.62, 400] : null].filter(Boolean);
     const lh = lines.map(l => l[1] * 1.2), tot = lh.reduce((s, v) => s + v, 0);
     let y = it.y - tot / 2;
-    return `<g>${lines.map((l, i) => { const yy = y + lh[i] / 2; y += lh[i]; return `<text x="${it.x}" y="${f3(yy)}" font-size="${f3(l[1])}" text-anchor="middle" dominant-baseline="central" class="halo" font-weight="${l[2]}" fill="${i === 0 || l[2] > 600 ? col : '#4b5563'}">${esc(l[0])}</text>`; }).join('')}</g>`;
+    const sn = it.search?.n || 0, st = SEARCH[sn], bw = Math.max(String(it.name || '').length, String(it.nr || '').length) * fs * 0.3 + fs * 0.9;
+    const badge = sn ? `<g transform="translate(${f3(it.x + bw)} ${f3(it.y - tot / 2 + lh[0] / 2)})"><circle r="${f3(fs * 0.62)}" fill="${st.fill}"/><text font-size="${f3(fs * 0.85)}" font-weight="800" fill="#fff" text-anchor="middle" dominant-baseline="central">${st.mark}</text></g>` : '';
+    return `<g>${badge}${lines.map((l, i) => { const yy = y + lh[i] / 2; y += lh[i]; return `<text x="${it.x}" y="${f3(yy)}" font-size="${f3(l[1])}" text-anchor="middle" dominant-baseline="central" class="halo" font-weight="${l[2]}" fill="${i === 0 || l[2] > 600 ? col : '#4b5563'}">${esc(l[0])}</text>`; }).join('')}</g>`;
   }
   if (it.type === 'stairs') {
     const w = it.w || 1.2, l = it.l || 3, n = Math.max(2, Math.round(l / 0.28));
@@ -276,7 +282,8 @@ function floorSVG(fl, { dims = false, sel } = {}) {
   const sk = fl.sketch.map(s => `<polyline points="${s.pts.map(p => p.map(f3).join(',')).join(' ')}" fill="none" stroke="#7d8894" stroke-width="${Math.max(0.05, 2.2 / V.s)}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
   const items = fl.items.filter(i => i.type === 'stairs').map(i => itemSVG(i, sel?.id === i.id)).join('');
   const items2 = fl.items.filter(i => i.type !== 'stairs').map(i => itemSVG(i, sel?.id === i.id, fl)).join('');
-  return `${sk}${items}${wallsSVG(fl, { sel })}${dims ? dimsSVG(fl) : ''}${items2}`;
+  const fills = fl.items.filter(i => i.type === 'room').map(i => { const r = roomRegion(fl, i), st = SEARCH[i.search?.n || 0]; return r ? `<path d="${r.path}" fill="${st.fill}" fill-opacity="${st.op}"/>` : ''; }).join('');
+  return `${fills}${sk}${items}${wallsSVG(fl, { sel })}${dims ? dimsSVG(fl) : ''}${items2}`;
 }
 
 // ---------------------------------------------------------------- Treffer
@@ -401,6 +408,7 @@ function bindGestures() {
       if (tool === 'door' || tool === 'window') return addOpening(w, tool);
       if (tool === 'stairs') return commit(() => F().items.push({ id: uid(), type: 'stairs', x: snapG(w[0]), y: snapG(w[1]), w: 1.2, l: 3, rot: 0 }));
       if (tool === 'room') return roomDlg(null, w);
+      if (tool === 'search') { const rm = roomAt(F(), w[0], w[1]) || (hitTest(w)?.it?.type === 'room' ? hitTest(w).it : null); if (!rm) return toast('Hier ist kein nummerierter Raum – zuerst mit „Raum“ anlegen'); return setSearch(rm, ((rm.search?.n || 0) + 1) % 3); }
       if (tool === 'text') return promptDlg('Text', '', 'z. B. Whg. Müller, Gasabsperrung').then(t => { if (t) commit(() => F().items.push({ id: uid(), type: 'text', x: w[0], y: w[1], text: t, size: 0.45 })); });
       if (tool === 'symbol' && placingSym) return commit(() => F().items.push({ id: uid(), type: 'symbol', sym: placingSym, x: w[0], y: w[1], size: 1.2, label: '' }));
     },
@@ -1000,11 +1008,14 @@ function roomDlg(it, w) {
   const a = it ? roomArea(fl, it) : (w ? roomArea(fl, { x: w[0], y: w[1] }) : null);
   body.innerHTML = `<div class="row"><label style="flex:0 0 120px">Nummer<input class="input" name="nr" value="${esc(nr)}" autocomplete="off"></label>
       <label style="flex:1">Name<input class="input" name="name" value="${esc(it?.name || '')}" placeholder="optional, z. B. Küche" autocomplete="off"></label></div>
+    ${it ? `<label>Durchsuchung<div class="seg-row">${SEARCH.map(x => `<label class="seg-btn ${x.n === (it.search?.n || 0) ? 'on' : ''}"><input type="radio" name="search" value="${x.n}" ${x.n === (it.search?.n || 0) ? 'checked' : ''}>${x.name}</label>`).join('')}</div></label>` : ''}
     <div class="chips">${ROOM_NAMES.map(n => `<button type="button" class="name-chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>
     <div class="hint">${a ? `Fläche ca. ${a.toFixed(1).replace('.', ',')} m² · ` : ''}Geschoss ${esc(fl.name)} · Nummer und Name stehen später als Variable zur Verfügung, z. B. <code>{raum:${esc(nr)}}</code>.</div>`;
   body.addEventListener('click', e => { const c = e.target.closest('[data-n]'); if (c) body.querySelector('[name=name]').value = c.dataset.n; });
+  wireRadios(body);
   const save = () => {
     const f = new FormData(body), n = String(f.get('nr')).trim() || nr, name = String(f.get('name')).trim();
+    if (it && f.has('search') && +f.get('search') !== (it.search?.n || 0)) { commit(() => { const x = F().items.find(y => y.id === it.id); if (x) { x.nr = n; x.name = name; } }); setSearch(F().items.find(y => y.id === it.id), +f.get('search')); return; }
     if (fl.items.some(x => x.type === 'room' && x.nr === n && x.id !== it?.id)) { toast(`Nummer ${n} gibt es in ${fl.name} schon`); return false; }
     commit(() => {
       if (it) { const x = F().items.find(y => y.id === it.id); if (x) { x.nr = n; x.name = name; } }
@@ -1018,8 +1029,12 @@ function roomDlg(it, w) {
 }
 function roomListDlg() {
   const rooms = listRooms(S.e, roomArea);
-  const rows = rooms.map(r => `<tr data-id="${r.id}" data-floor="${r.floorId}"><td>${esc(r.floor)}</td><td><b>${esc(r.nr)}</b></td><td>${esc(r.name)}</td><td class="num">${r.area ? r.area.toFixed(1).replace('.', ',') + ' m²' : '–'}</td></tr>`).join('');
-  const body = `${rooms.length ? `<table class="room-table"><thead><tr><th>Geschoss</th><th>Nr.</th><th>Name</th><th class="num">Fläche</th></tr></thead><tbody>${rows}</tbody></table>`
+  const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const rows = rooms.map(r => `<tr data-id="${r.id}" data-floor="${r.floorId}"><td>${esc(r.floor)}</td><td><b>${esc(r.nr)}</b></td><td>${esc(r.name)}</td><td class="num">${r.area ? r.area.toFixed(1).replace('.', ',') + ' m²' : '–'}</td>
+    <td><span class="srch s${r.search}">${SEARCH[r.search].short}</span>${r.searchTimes.length ? ` <small>${r.searchTimes.map(hm).join(' / ')}</small>` : ''}</td></tr>`).join('');
+  const cnt = [0, 1, 2].map(n => rooms.filter(r => r.search === n).length);
+  const body = `${rooms.length ? `<div class="srch-sum"><span class="srch s0">${cnt[0]} offen</span><span class="srch s1">${cnt[1]} einmal</span><span class="srch s2">${cnt[2]} zweimal</span></div>
+    <table class="room-table"><thead><tr><th>Geschoss</th><th>Nr.</th><th>Name</th><th class="num">Fläche</th><th>Durchsucht</th></tr></thead><tbody>${rows}</tbody></table>`
     : '<div class="hint">Noch keine Räume. Mit dem Werkzeug <b>Raum</b> in einen Raum tippen.</div>'}
     <div class="hint">Die Raumliste ist Teil des Einsatzes (auch per Sync auf allen Tablets) und kann von späteren Funktionen wie Atemschutzüberwachung oder Messprotokoll genutzt werden.</div>
     <div class="row"><button class="btn" data-a="csv" ${rooms.length ? '' : 'disabled'}>Als Tabelle (CSV) teilen</button><button class="btn" data-a="json" ${rooms.length ? '' : 'disabled'}>Als Daten (JSON) teilen</button></div>`;
@@ -1031,7 +1046,7 @@ function roomListDlg() {
     const name = `${safeName(S.e.title)}_Raeume`;
     if (a === 'csv') {
       const esc2 = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const csv = '\ufeff' + ['Geschoss;Nr;Name;Fläche m²;ID', ...rooms.map(r => [r.floor, r.nr, r.name, r.area ? r.area.toFixed(1).replace('.', ',') : '', r.id].map(esc2).join(';'))].join('\r\n');
+      const csv = '\ufeff' + ['Geschoss;Nr;Name;Fläche m²;Durchsucht;Zeiten;ID', ...rooms.map(r => [r.floor, r.nr, r.name, r.area ? r.area.toFixed(1).replace('.', ',') : '', SEARCH[r.search].name, r.searchTimes.map(hm).join(' / '), r.id].map(esc2).join(';'))].join('\r\n');
       await shareOrDownload(new Blob([csv], { type: 'text/csv' }), name + '.csv');
     }
     if (a === 'json') {
@@ -1039,4 +1054,17 @@ function roomListDlg() {
       await shareOrDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name + '.json');
     }
   });
+}
+
+function setSearch(rm, n) {
+  const fl = F(), label = roomLabel(rm) || 'Raum';
+  commit(e => {
+    const x = F().items.find(y => y.id === rm.id); if (!x) return;
+    const t = (x.search?.t || []).slice(0, n);
+    while (t.length < n) t.push(Date.now());
+    x.search = n ? { n, t } : undefined;
+    if (!n) delete x.search;
+    e.log.push({ id: uid(), t: Date.now(), text: `${fl.name} ${label}: ${n ? SEARCH[n].name : 'Durchsuchung zurückgesetzt'}` });
+  });
+  toast(`${label}: ${SEARCH[n].name}`);
 }

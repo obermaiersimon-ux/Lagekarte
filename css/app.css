@@ -284,3 +284,6 @@ body[data-mode=present] .compass { top: 6px; right: 6px; }
 .room-table tbody tr { cursor: pointer; }
 .name-chip { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 6px 12px; font-size: 14px; font-weight: 600; min-height: 34px; }
 .name-chip:active { background: #f3f4f6; }
+.srch { display: inline-block; border-radius: 6px; padding: 2px 8px; font-weight: 700; font-size: 13px; }
+.srch.s0 { background: #fde2e2; color: #b91c1c; } .srch.s1 { background: #fef3c7; color: #92400e; } .srch.s2 { background: #dcfce7; color: #166534; }
+.srch-sum { display: flex; gap: 8px; margin-bottom: 8px; }

@@ -28,7 +28,8 @@ export function listRooms(e, areaFn) {
   const out = [];
   for (const fl of e.floors) for (const it of fl.items) if (it.type === 'room') {
     out.push({ id: it.id, nr: it.nr || '', name: it.name || '', label: roomLabel(it), floor: fl.name, floorId: fl.id,
-      level: floorLevel(e, fl), area: areaFn ? areaFn(fl, it) : null, x: it.x, y: it.y });
+      level: floorLevel(e, fl), area: areaFn ? areaFn(fl, it) : null, x: it.x, y: it.y,
+      search: it.search?.n || 0, searchTimes: it.search?.t || [] });
   }
   return out.sort((a, b) => a.level - b.level || String(a.nr).localeCompare(String(b.nr), 'de', { numeric: true }));
 }
@@ -36,11 +37,11 @@ export function listRooms(e, areaFn) {
 export function resolveRoomVars(text, e, areaFn) {
   const rooms = listRooms(e, areaFn);
   return String(text).replace(/\{raum:([^}]+)\}/g, (all, ref) => {
-    const m = ref.match(/^(.*?)(?:\.(name|nr|geschoss|flaeche|label))?$/);
+    const m = ref.match(/^(.*?)(?:\.(name|nr|geschoss|flaeche|label|status))?$/);
     const key = m[1], field = m[2] || 'label';
     const r = rooms.find(x => x.nr === key || x.id === key) || rooms.find(x => x.name.toLowerCase() === key.toLowerCase());
     if (!r) return all;
-    return { name: r.name, nr: r.nr, geschoss: r.floor, flaeche: r.area != null ? r.area.toFixed(1).replace('.', ',') + ' m²' : '', label: r.label }[field];
+    return { name: r.name, nr: r.nr, geschoss: r.floor, flaeche: r.area != null ? r.area.toFixed(1).replace('.', ',') + ' m²' : '', label: r.label, status: ['nicht durchsucht', '1× durchsucht', '2× durchsucht'][r.search] }[field];
   });
 }
 
@@ -101,12 +102,13 @@ export function outerWallIds(fl) {
   return ids;
 }
 
-// Raumfläche: von der Raum-Beschriftung aus bis zu den Wänden fluten (Wandmitte zu Wandmitte, ~)
-export function roomArea(fl, it) {
+// Raumbereich: von der Raum-Beschriftung aus bis zu den Wänden fluten.
+// Ergebnis: Netto-Fläche (≈ Wandinnenseite), Zellmenge und SVG-Pfad zum Einfärben.
+export function roomRegion(fl, it) {
   const g = grid(fl); if (!g) return null;
   const k = `${it.x.toFixed(2)},${it.y.toFixed(2)}`;
   if (g.areas.has(k)) return g.areas.get(k);
-  let s = cell(g, it.x, it.y), area = null;
+  let s = cell(g, it.x, it.y), res = null;
   if (s >= 0 && !g.out[s]) {
     if (g.G[s]) { // Beschriftung liegt auf einer Wand: nächstes freies Feld suchen
       s = -1;
@@ -125,10 +127,42 @@ export function roomArea(fl, it) {
         }
         if (wallNb) edge++;
       }
-      // Das Raster schließt zusätzlich einen Saum von ~0,15 m vor jeder Wand aus -> wieder addieren (Netto-Grundfläche)
-      if (!leak) area = n * RES * RES + edge * RES * (g.r * RES - g.wallW / 2 + RES / 2);
+      if (!leak) {
+        // Das Raster schließt zusätzlich einen Saum vor jeder Wand aus -> wieder addieren (Netto-Grundfläche)
+        const area = n * RES * RES + edge * RES * (g.r * RES - g.wallW / 2 + RES / 2);
+        // Zum Einfärben bis an die Wand erweitern (Wände werden darüber gezeichnet)
+        const d = Math.max(1, g.r - 1), M = new Uint8Array(g.W * g.H);
+        for (let i = 0; i < seen.length; i++) if (seen[i]) {
+          const x = i % g.W, y = (i / g.W) | 0;
+          for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < g.W && yy < g.H && !g.out[yy * g.W + xx]) M[yy * g.W + xx] = 1; }
+        }
+        let path = '';
+        for (let y = 0; y < g.H; y++) {
+          let x = 0;
+          while (x < g.W) {
+            if (!M[y * g.W + x]) { x++; continue; }
+            const a = x; while (x < g.W && M[y * g.W + x]) x++;
+            path += `M${+(g.x0 + (a - 0.5) * RES).toFixed(2)} ${+(g.y0 + (y - 0.5) * RES).toFixed(2)}h${+((x - a) * RES).toFixed(2)}v${RES + 0.005}h${-((x - a) * RES).toFixed(2)}z`;
+          }
+        }
+        res = { area, seen, path };
+      }
     }
   }
-  g.areas.set(k, area);
-  return area;
+  g.areas.set(k, res);
+  return res;
 }
+export const roomArea = (fl, it) => roomRegion(fl, it)?.area ?? null;
+// Welcher Raum liegt an dieser Stelle?
+export function roomAt(fl, x, y) {
+  const g = grid(fl); if (!g) return null;
+  const i = cell(g, x, y); if (i < 0) return null;
+  for (const it of fl.items) if (it.type === 'room') { const r = roomRegion(fl, it); if (r && r.seen[i]) return it; }
+  return null;
+}
+// Durchsuchung: 0 = nicht, 1 = einmal, 2 = zweimal durchsucht
+export const SEARCH = [
+  { n: 0, name: 'nicht durchsucht', short: 'offen', fill: '#e30613', op: 0.10, mark: '' },
+  { n: 1, name: '1× durchsucht', short: '1×', fill: '#f59e0b', op: 0.22, mark: '/' },
+  { n: 2, name: '2× durchsucht', short: '2×', fill: '#16a34a', op: 0.22, mark: 'X' },
+];
