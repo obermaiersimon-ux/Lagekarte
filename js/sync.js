@@ -172,7 +172,11 @@ export function newRoom() {
 // ---------------------------------------------------------------- Einsatz <-> Einzelteile
 function items(e) {
   const m = new Map();
-  m.set('meta', { kind: 'meta', data: { title: e.title, ort: e.ort || '', stichwort: e.stichwort || '', created: e.created, base: e.map.base, floors: e.floors.map(f => f.id) } });
+  m.set('meta', { kind: 'meta', data: { title: e.title, ort: e.ort || '', stichwort: e.stichwort || '', created: e.created, base: e.map.base, floors: e.floors.map(f => f.id), north: e.north || 0 } });
+  for (const f of e.forces || []) m.set('k:' + f.id, { kind: 'force', data: f });
+  for (const s of e.sections || []) m.set('s:' + s.id, { kind: 'section', data: s });
+  if (e.el && Object.keys(e.el).length) m.set('el', { kind: 'el', data: e.el });
+  if (e.weather) m.set('wx', { kind: 'wx', data: e.weather });
   for (const o of e.map.objects) m.set('o:' + o.id, { kind: 'obj', data: o });
   for (const l of e.log) m.set('l:' + l.id, { kind: 'log', data: l });
   for (const f of e.floors) m.set('f:' + f.id, { kind: 'floor', data: f });
@@ -190,9 +194,14 @@ function applyRow(e, r) {
     const d = r.data;
     Object.assign(e, { title: d.title, ort: d.ort, stichwort: d.stichwort, created: d.created });
     e.map.base = d.base || e.map.base; e._order = d.floors;
+    if (d.north != null) e.north = d.north;
   } else if (p === 'o') put(e.map.objects, id, r);
   else if (p === 'l') put(e.log, id, r);
   else if (p === 'f') put(e.floors, id, r);
+  else if (p === 'k') put(e.forces ||= [], id, r);
+  else if (p === 's') put(e.sections ||= [], id, r);
+  else if (p === 'el') e.el = r.deleted ? {} : r.data;
+  else if (p === 'wx') { if (r.deleted) delete e.weather; else e.weather = r.data; }
   else if (p === 'img') { if (r.deleted) delete e.map.image; else e.map.image = r.data; }
 }
 function finish(e) {

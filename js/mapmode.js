@@ -2,6 +2,8 @@
 import { S, commit, snapshot, persist, emit, prefs, savePrefs } from './state.js';
 import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
 import { recordDlg } from './record.js';
+import { sectionsOf, editSection } from './kraefte.js';
+import { windBadge } from './wetter.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { detectRoof } from './detect.js';
@@ -52,6 +54,12 @@ let stroke = null;
 const find = id => S.e.map.objects.find(o => o.id === id);
 // Bei angezeigter Aufzeichnung (S.view) deren Stand, sonst die aktuelle Lage
 const OBJ = () => S.view?.objects || S.e.map.objects;
+// Bereich, der einem Einsatzabschnitt zugeordnet ist: Farbe und Name des Abschnitts
+function eff(o) {
+  if (o.kind !== 'area' || !o.sec) return o;
+  const s = sectionsOf(S.e).find(x => x.id === o.sec);
+  return s ? { ...o, color: s.color, label: s.name + (o.label ? ' – ' + o.label : '') } : o;
+}
 
 // ---------------------------------------------------------------- Init
 export function openMap() {
@@ -305,7 +313,9 @@ export function render() {
   renderImage();
   const order = { area: 0, free: 1, line: 1, barrier: 1, arrow: 2, text: 3, symbol: 4 };
   const objs = OBJ().slice().sort((a, b) => order[a.kind] - order[b.kind]);
-  for (const o of objs) drawObj(o);
+  for (const o of objs) drawObj(eff(o));
+  const wb = $('#windBox');
+  if (wb) wb.innerHTML = windBadge(S.e.weather);
   renderLog();
 }
 
@@ -444,6 +454,7 @@ function editObj(id) {
     ${isSym && sdef.editableText ? `<label>Text im Zeichen<input class="input" name="text" value="${esc(o.text || '')}" placeholder="z. B. HLF 20"></label>` : ''}
     <label>${o.kind === 'text' ? 'Text' : 'Beschriftung'}<input class="input" name="label" value="${esc(o.label || '')}" placeholder="${isSym ? 'z. B. Florian Musterstadt 1/46-1' : ''}"></label>
     ${isSym || o.kind === 'text' ? `<label>Größe${sizeRow(o.size)}</label>` : ''}
+    ${o.kind === 'area' ? `<label>Einsatzabschnitt<select class="input" name="sec"><option value="">– kein Abschnitt –</option>${(S.e.sections || []).map(s => `<option value="${s.id}" ${s.id === o.sec ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="__new">+ Neuer Abschnitt…</option></select></label>` : ''}
     ${!isSym ? `<label>Farbe${colorRow(o.color)}</label>` : ''}
     <label>Zeitpunkt<input class="input" type="datetime-local" name="t" value="${toLocalInput(o.t)}"></label>
     <label>Notiz<textarea class="input" name="note" rows="2">${esc(o.note || '')}</textarea></label>`;
@@ -474,7 +485,9 @@ function editObj(id) {
           if (f.get('t') !== toLocalInput(x.t)) { const t = new Date(f.get('t')).getTime(); if (!isNaN(t)) x.t = t; }
           x.note = (f.get('note') || '').trim();
           if (newSym) x.sym = newSym;
+          if (f.has('sec') && f.get('sec') !== '__new') { if (f.get('sec')) x.sec = f.get('sec'); else delete x.sec; }
         });
+        if (f.get('sec') === '__new') editSection(null, nid => commit(() => { const x = find(id); if (x) x.sec = nid; }));
       } },
     ],
   });
@@ -786,7 +799,7 @@ async function renderTiles(W, H, SC) {
 }
 
 async function drawObjectsCanvas(ctx) {
-  const objs = OBJ();
+  const objs = OBJ().map(eff);
   const P = ll => { const p = map.latLngToContainerPoint(ll); return [p.x, p.y]; };
   const path = (pts, close) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); if (close) ctx.closePath(); };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -847,6 +860,17 @@ function drawNorthAndScale(ctx, W, H) {
   ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(9, 10); ctx.lineTo(0, 4); ctx.lineTo(-9, 10); ctx.closePath(); ctx.fillStyle = '#111'; ctx.fill();
   ctx.font = '700 11px Helvetica, Arial'; ctx.textAlign = 'center'; ctx.fillText('N', 0, 21); ctx.restore();
+  // Windpfeil (zeigt, wohin der Wind weht)
+  const wc = S.e.weather?.cur;
+  if (wc && wc.wdir != null && prefs.windOnMap !== false) {
+    ctx.save(); ctx.translate(W - 34, 98);
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.rotate((wc.wdir + 180) * Math.PI / 180);
+    ctx.beginPath(); ctx.moveTo(0, -19); ctx.lineTo(7, -3); ctx.lineTo(2, -5); ctx.lineTo(2, 18); ctx.lineTo(-2, 18); ctx.lineTo(-2, -5); ctx.lineTo(-7, -3); ctx.closePath();
+    ctx.fillStyle = '#0057b8'; ctx.fill(); ctx.restore();
+    const dirs = ['N', 'NNO', 'NO', 'ONO', 'O', 'OSO', 'SO', 'SSO', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+    pill(ctx, `Wind ${dirs[Math.round(wc.wdir / 22.5) % 16]} ${wc.wspd} km/h`, W - 64, 136, 11, '#111', 'rgba(255,255,255,.9)');
+  }
   // Maßstab (nur bei echter Karte sinnvoll)
   if (!BASES[S.e.map.base].layers.length) return;
   const y = H / 2, m = map.distance(map.containerPointToLatLng([W / 2, y]), map.containerPointToLatLng([W / 2 + 100, y])) / 100;

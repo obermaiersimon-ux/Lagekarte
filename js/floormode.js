@@ -136,6 +136,7 @@ export function render() {
   if (!inited || !S.e || !['floor', 'present'].includes(document.body.dataset.mode)) return;
   const svg = $('#floorSvg');
   const r = svg.getBoundingClientRect();
+  if (!r.width || !r.height) return;
   const fl = F();
   const idx = FL().indexOf(fl);
   const below = idx > 0 ? FL()[idx - 1] : null;

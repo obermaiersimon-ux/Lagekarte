@@ -44,6 +44,9 @@
     <div class="seg" id="modeSeg">
       <button data-mode="map">Lagekarte</button>
       <button data-mode="floor">Grundriss</button>
+      <button data-mode="forces">Kräfte</button>
+      <button data-mode="radio">Funkskizze</button>
+      <button data-mode="weather">Wetter</button>
       <button data-mode="present">Präsentation</button>
     </div>
     <div class="top-actions">
@@ -64,6 +67,7 @@
         <div id="mapCtl" class="fabs"></div>
         <div id="mapChip" class="chip hidden"></div>
         <div id="presLog" class="pres-log"></div>
+        <div id="windBox" class="wind-box"></div>
       </div>
       <aside id="logPanel" class="panel"></aside>
     </section>
@@ -76,6 +80,10 @@
       <button id="floorCompass" class="compass" aria-label="Nordrichtung"></button>
       <div class="pres-cap">Innenansicht</div>
     </section>
+
+    <section id="forceView" class="view pageview"></section>
+    <section id="radioView" class="view pageview"></section>
+    <section id="weatherView" class="view pageview"></section>
   </main>
 </section>
 

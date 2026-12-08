@@ -17,6 +17,7 @@ function migrate(e) {
   e.map ||= { center: null, zoom: null, base: 'hybrid', objects: [] };
   e.log ||= [];
   e.floors ||= [blankFloor('EG')];
+  e.forces ||= []; e.sections ||= []; e.el ||= {};
   return e;
 }
 export function saveEinsatz(e) {
@@ -43,6 +44,7 @@ export function createEinsatz({ title, ort = '', stichwort = '' }) {
     map: { center: null, zoom: null, base: 'hybrid', objects: [] },
     log: [{ id: uid(), t: now, text: 'Einsatz angelegt' + (stichwort ? ' – ' + stichwort : '') }],
     floors: [blankFloor('EG')],
+    forces: [], sections: [], el: {},
   };
   saveEinsatz(e);
   return e;

@@ -46,7 +46,7 @@ export async function importSnaps(eid, snaps) {
 }
 
 function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = (h * 33 ^ str.charCodeAt(i)) >>> 0; return h.toString(36) + str.length; }
-function stats(objects, floors) {
+function stats(objects, floors, forces = []) {
   const rooms = floors.flatMap(f => f.items.filter(i => i.type === 'room'));
   return {
     zeichen: objects.length,
@@ -54,6 +54,7 @@ function stats(objects, floors) {
     waende: floors.reduce((s, f) => s + f.walls.length, 0),
     raeume: rooms.length,
     durchsucht: rooms.filter(r => (r.search?.n || 0) > 0).length,
+    kraefte: forces.filter(f => f.status !== 'ab' && f.status !== 'anfahrt').reduce((a, f) => a + (f.staerke || []).reduce((x, y) => x + (+y || 0), 0), 0),
   };
 }
 
@@ -62,11 +63,11 @@ export async function capture(manual = false) {
   const e = S.e; if (!e || busy) return null;
   busy = true;
   try {
-    const json = JSON.stringify({ objects: e.map.objects, floors: e.floors, north: e.north || 0 });
+    const json = JSON.stringify({ objects: e.map.objects, floors: e.floors, north: e.north || 0, forces: e.forces || [], sections: e.sections || [], el: e.el || {} });
     const h = hash(json), list = await listSnaps(e.id), last = list[list.length - 1], t = Date.now();
     if (!manual && last && last.h === h) { lastCheck[e.id] = t; return null; }
     const snap = { id: e.id + ':' + t, eid: e.id, t, h, auto: !manual, ...JSON.parse(json) };
-    snap.stats = stats(snap.objects, snap.floors);
+    snap.stats = stats(snap.objects, snap.floors, snap.forces);
     await tx('readwrite', s => s.put(snap));
     list.push(snap);
     lastCheck[e.id] = t;
@@ -97,7 +98,7 @@ const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minut
 function statText(s) {
   if (!s) return '';
   return [`${s.zeichen} Zeichen`, `${s.geschosse} Geschoss${s.geschosse === 1 ? '' : 'e'}`, `${s.waende} ${s.waende === 1 ? 'Wand' : 'Wände'}`,
-    s.raeume ? `${s.durchsucht}/${s.raeume} Räume durchsucht` : ''].filter(Boolean).join(' · ');
+    s.raeume ? `${s.durchsucht}/${s.raeume} Räume durchsucht` : '', s.kraefte ? `${s.kraefte} Einsatzkräfte` : ''].filter(Boolean).join(' · ');
 }
 export async function recordDlg() {
   if (!S.e) return;
@@ -112,7 +113,7 @@ export async function recordDlg() {
         <label>Automatisch aufzeichnen
           <select class="input" name="rec">${INTERVALS.map(m => `<option value="${m}" ${m === prefs.recMin ? 'selected' : ''}>${m ? `alle ${m} Minuten` : 'aus'}</option>`).join('')}</select></label>
         <button class="btn primary" data-a="now">Jetzt aufzeichnen</button></div>
-      <div class="hint">Gesichert werden Lagekarte und Grundriss (alle Geschosse, Räume, Durchsuchungsstand) auf diesem Gerät. Unveränderte Stände werden nicht doppelt gespeichert. Die Aufzeichnung läuft, solange der Einsatz in der App geöffnet ist. Antippen zeigt den Stand in der Präsentation; von dort lässt er sich als Bild exportieren.</div>
+      <div class="hint">Gesichert werden Lagekarte, Grundriss (alle Geschosse, Räume, Durchsuchungsstand), Kräfteübersicht und Einsatzabschnitte auf diesem Gerät. Unveränderte Stände werden nicht doppelt gespeichert. Die Aufzeichnung läuft, solange der Einsatz in der App geöffnet ist. Antippen zeigt den Stand in der Präsentation; von dort lässt er sich als Bild exportieren.</div>
       <div class="list rec-list">${list.map(s => {
         const day = new Date(s.t).toDateString();
         const head = day !== lastDay ? `<div class="log-day">${new Date(s.t).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })}</div>` : '';

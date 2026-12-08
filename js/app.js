@@ -1,6 +1,8 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
+import { renderForces, renderRadio, totals as forceTotals, stText } from './kraefte.js';
+import { renderWeather, refreshWeather, windText } from './wetter.js';
 import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
@@ -131,6 +133,9 @@ function setMode(m) {
   if (S.e) { S.e.lastMode = m; }
   if (m === 'map') openMap();
   else if (m === 'floor') openFloor();
+  else if (m === 'forces') renderForces();
+  else if (m === 'radio') renderRadio();
+  else if (m === 'weather') { renderWeather(); if (Date.now() - (S.e?.weather?.t || 0) > 10 * 60e3) refreshWeather(false); }
   else { openMap(); openFloor(); renderPresent(); }
 }
 
@@ -146,6 +151,8 @@ function renderPresent() {
     + (e.stichwort ? `<span class="pm">${esc(e.stichwort)}</span>` : '')
     + (e.ort ? `<span class="pm">${esc(e.ort)}</span>` : '')
     + (start ? `<span class="pm">seit ${hhmm(start)} (${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min)</span>` : '')
+    + (() => { const t = forceTotals(e); return t.n ? `<span class="pm">Stärke <b>${stText(t.s)}</b>${t.pa ? ` · PA ${t.pa}` : ''}</span>` : ''; })()
+    + (e.weather?.cur && !v ? `<span class="pm">Wind ${esc(windText(e.weather).replace(/ \(\d+°\)/, ''))}</span>` : '')
     + (v ? viewBar() : '<button class="btn small" data-rec="list">Aufzeichnungen</button>')
     + `<span class="pc">${hhmm(v ? v.t : Date.now())}</span>`;
   const last = rows.slice(-5).reverse();
@@ -165,12 +172,14 @@ onChange(() => {
   $('#undoBtn').disabled = !S.undo.length;
   $('#redoBtn').disabled = !S.redo.length;
   const md = document.body.dataset.mode;
-  if (md !== 'floor') renderMap();
-  if (md !== 'map') renderFloor();
+  if (md === 'map' || md === 'present') renderMap();
+  if (md === 'floor' || md === 'present') renderFloor();
+  renderForces(); renderRadio(); renderWeather();
   renderPresent();
 });
 
 window.addEventListener('lk:mode', e => setMode(e.detail));
+$('#windBox').addEventListener('click', () => { if (document.body.dataset.mode === 'map') setMode('weather'); });
 $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
 $('#backBtn').addEventListener('click', () => { persist(); showHome(); });
 $('#undoBtn').addEventListener('click', () => undo() || toast('Nichts rückgängig zu machen'));
@@ -179,6 +188,9 @@ $('#exportBtn').addEventListener('click', () => {
   const md = document.body.dataset.mode;
   if (md === 'floor') return exportFloorDlg();
   if (md === 'map') return exportMap();
+  if (md === 'forces') return $('#forceView [data-a=csv]')?.click();
+  if (md === 'radio') return $('#radioView [data-a=png]')?.click();
+  if (md === 'weather') return $('#weatherView [data-a=log]')?.click();
   const sh = sheet({ title: S.view ? 'Aufzeichnung ' + fmtDateTime(S.view.t) + ' exportieren' : 'Exportieren', body: `<div class="list">
     <button class="list-btn" data-a="map">Lagekarte als Bild</button><button class="list-btn" data-a="floor">Grundriss als Bild</button></div>` });
   sh.body.addEventListener('click', e => {
@@ -236,6 +248,16 @@ function help() {
     <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
     </ul>
+    <h4>Kräfteübersicht</h4>
+    <ul><li><b>+ Einheit</b>: Fahrzeugtyp wählen (Besatzung und Atemschutzgeräteträger werden vorbelegt), Funkrufname, Status, Einsatzabschnitt, Auftrag.</li>
+    <li><b>Von der Karte übernehmen</b> trägt alle Fahrzeuge und Einheiten ein, die schon auf der Lagekarte stehen.</li>
+    <li>Status antippen: Anfahrt, Am Einsatzort, Im Einsatz, Bereitstellung, Abgerückt. Jeder Wechsel steht mit Uhrzeit im Einsatzverlauf. Oben steht die Stärke (Führer/Unterführer/Mannschaft/Gesamt) und die Zahl der PA-Träger vor Ort.</li></ul>
+    <h4>Funkskizze &amp; Einsatzabschnitte</h4>
+    <ul><li>Einsatzleitung und Abschnitte mit Leiter und Funkgruppe; die Einheiten erscheinen automatisch unter ihrem Abschnitt. Export als Bild.</li>
+    <li>Auf der Lagekarte einen <b>Bereich</b> zeichnen, antippen und einen <b>Einsatzabschnitt</b> wählen: der Bereich bekommt Farbe und Namen des Abschnitts.</li></ul>
+    <h4>Wetter</h4>
+    <ul><li>Aktuelles Wetter des Deutschen Wetterdienstes für den Einsatzort (Kartenmitte): Wind mit Richtungspfeil, Böen, Temperatur, Feuchte, Niederschlag, Vorhersage der nächsten Stunden und DWD-Warnungen.</li>
+    <li>Aktualisiert sich alle 15 Minuten. Der Windpfeil erscheint auch auf der Lagekarte und im Export; eine Winddrehung ab 45° wird im Einsatzverlauf vermerkt.</li></ul>
     <h4>Aufzeichnung</h4>
     <ul><li>Die App sichert Lagekarte und Grundriss automatisch <b>alle 15 Minuten</b> (einstellbar: aus, 5, 10, 15, 30, 60 min), solange der Einsatz geöffnet ist. Unveränderte Stände werden übersprungen.</li>
     <li>Über den Uhr-Knopf auf der Karte oder ⋯ › <b>Aufzeichnungen</b>: Liste aller Stände, <b>Jetzt aufzeichnen</b>, Abstand ändern.</li>
