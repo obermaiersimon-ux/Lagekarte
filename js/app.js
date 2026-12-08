@@ -1,0 +1,208 @@
+import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
+import { openMap, render as renderMap, exportMap, resizeMap } from './mapmode.js';
+import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
+import { ICON } from './icons.js';
+import { connect as syncConnect, disconnect as syncDisconnect, shareDlg, setupDlg, join as syncJoin } from './sync.js';
+import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
+
+// ---------------------------------------------------------------- Start
+function showHome() {
+  document.body.dataset.screen = 'home';
+  syncDisconnect();
+  S.e = null;
+  const list = listEinsaetze();
+  $('#einsatzList').innerHTML = list.length ? list.map(e => `
+    <li class="card" data-id="${e.id}">
+      <div class="card-main"><b>${esc(e.title)}</b><span>${esc(e.ort || '')}</span></div>
+      <div class="card-meta">${fmtDateTime(e.updated)}</div>
+      <button class="icon-btn" data-act="more" aria-label="Optionen">${ICON.more}</button>
+    </li>`).join('') : '<li class="empty">Noch keine Einsätze. Lege mit „Neuer Einsatz“ los.</li>';
+}
+
+$('#einsatzList').addEventListener('click', async e => {
+  const li = e.target.closest('[data-id]'); if (!li) return;
+  const id = li.dataset.id;
+  if (e.target.closest('[data-act=more]')) {
+    const ein = loadEinsatz(id);
+    const sh = sheet({ title: ein.title, body: `<div class="list">
+      <button class="list-btn" data-a="open">Öffnen</button>
+      <button class="list-btn" data-a="export">Als Datei sichern / teilen (.lagekarte)</button>
+      <button class="list-btn danger" data-a="del">Löschen</button></div>` });
+    sh.body.addEventListener('click', async ev => {
+      const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return;
+      sh.close();
+      if (a === 'open') openEinsatz(id);
+      if (a === 'export') exportJSON(ein);
+      if (a === 'del' && await confirmDlg(`„${ein.title}“ endgültig löschen?`, 'Löschen', true)) { deleteEinsatz(id); showHome(); }
+    });
+    return;
+  }
+  openEinsatz(id);
+});
+
+$('#newBtn').addEventListener('click', () => {
+  const now = new Date();
+  const body = `<form class="form" onsubmit="return false">
+    <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
+    <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
+    <div class="hint">Angelegt am ${fmtDateTime(now)}</div></form>`;
+  sheet({
+    title: 'Neuer Einsatz', body,
+    onOpen: api => setTimeout(() => api.body.querySelector('input').focus(), 60),
+    buttons: [
+      { label: 'Abbrechen' },
+      { label: 'Anlegen', cls: 'primary', onClick: api => {
+        const f = new FormData(api.body.querySelector('form'));
+        const title = f.get('title').trim();
+        const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: '' });
+        openEinsatz(e.id, true);
+      } },
+    ],
+  });
+});
+
+// Demo-Karte (nur im Prototyp vorhanden)
+fetch('demo/karte.jpg', { method: 'HEAD' }).then(r => {
+  if (!r.ok) return;
+  const b = document.createElement('button');
+  b.className = 'btn'; b.textContent = 'Demo: Taufkirchen';
+  $('.home-actions').prepend(b);
+  b.onclick = async () => {
+    const blob = await (await fetch('demo/karte.jpg')).blob();
+    const src = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+    const e = createEinsatz({ title: 'Demo – Taufkirchen (Vils)', ort: 'Hierlhof, 84416 Taufkirchen (Vils)' });
+    const c = [48.3445, 12.1300], dLat = 230 / 111320 / 2, dLng = 140 / 74000 / 2;
+    e.map.base = 'none';
+    e.map.image = { src, w: 985, h: 1620, bounds: [[c[0] - dLat, c[1] - dLng], [c[0] + dLat, c[1] + dLng]], opacity: 1, name: 'Demo' };
+    saveEinsatz(e);
+    openEinsatz(e.id);
+  };
+}).catch(() => {});
+
+$('#importBtn').addEventListener('click', () => $('#importFile').click());
+$('#joinBtn').addEventListener('click', async () => {
+  const c = await promptDlg('Einsatz beitreten', '', 'Code oder Link einfügen');
+  if (c) syncJoin(c, id => openEinsatz(id));
+});
+$('#syncBadge').addEventListener('click', () => shareDlg());
+$('#importFile').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try { const obj = importEinsatz(JSON.parse(await file.text())); toast('Importiert: ' + obj.title); showHome(); }
+  catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); }
+});
+
+function exportJSON(e) {
+  const blob = new Blob([JSON.stringify(e)], { type: 'application/json' });
+  shareOrDownload(blob, safeName(e.title) + '.lagekarte.json');
+}
+
+// ---------------------------------------------------------------- Editor
+function openEinsatz(id, fresh = false) {
+  const e = loadEinsatz(id); if (!e) return toast('Einsatz nicht gefunden');
+  setCurrent(e);
+  document.body.dataset.screen = 'editor';
+  $('#eTitle').textContent = e.title;
+  setMode(e.lastMode || 'map');
+  syncConnect(S.e);
+  if (fresh && e.ort) setTimeout(() => $('#mapCtl [data-act=search]')?.click(), 400);
+}
+
+function setMode(m) {
+  document.body.dataset.mode = m;
+  $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  if (S.e) { S.e.lastMode = m; }
+  if (m === 'map') openMap(); else openFloor();
+}
+
+onChange(() => {
+  if (!S.e) return;
+  $('#eTitle').textContent = S.e.title;
+  $('#undoBtn').disabled = !S.undo.length;
+  $('#redoBtn').disabled = !S.redo.length;
+  if (document.body.dataset.mode === 'map') renderMap(); else renderFloor();
+});
+
+window.addEventListener('lk:mode', e => setMode(e.detail));
+$('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+$('#backBtn').addEventListener('click', () => { persist(); showHome(); });
+$('#undoBtn').addEventListener('click', () => undo() || toast('Nichts rückgängig zu machen'));
+$('#redoBtn').addEventListener('click', () => redo());
+$('#exportBtn').addEventListener('click', () => (document.body.dataset.mode === 'map' ? exportMap() : exportFloorDlg()));
+$('#eTitle').addEventListener('click', editMeta);
+$('#menuBtn').addEventListener('click', () => {
+  const sh = sheet({ title: 'Einstellungen', body: `
+    <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
+    <div class="list">
+      <button class="list-btn" data-a="share">Gemeinsam bearbeiten (mehrere Geräte)…</button>
+      <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
+      <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
+      <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
+      <button class="list-btn" data-a="help">Kurzanleitung</button>
+    </div>` });
+  sh.body.addEventListener('change', e => { if (e.target.name === 'penOnly') { prefs.penOnly = e.target.checked; savePrefs(); } });
+  sh.body.addEventListener('click', e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    sh.close();
+    if (a === 'share') shareDlg();
+    if (a === 'sb') setupDlg();
+    if (a === 'meta') editMeta();
+    if (a === 'json') exportJSON(S.e);
+    if (a === 'help') help();
+  });
+});
+
+function editMeta() {
+  const e = S.e;
+  sheet({
+    title: 'Einsatzdaten', body: `<form class="form" onsubmit="return false">
+      <label>Einsatz / Stichwort<input class="input" name="title" value="${esc(e.title)}"></label>
+      <label>Einsatzort<input class="input" name="ort" value="${esc(e.ort || '')}"></label>
+      <label>Zusatz (z. B. Alarmstufe, Einsatznummer)<input class="input" name="stichwort" value="${esc(e.stichwort || '')}"></label></form>`,
+    buttons: [{ label: 'Abbrechen' }, { label: 'Speichern', cls: 'primary', onClick: api => {
+      const f = new FormData(api.body.querySelector('form'));
+      commit(x => { x.title = f.get('title').trim() || x.title; x.ort = f.get('ort').trim(); x.stichwort = f.get('stichwort').trim(); });
+    } }],
+  });
+}
+
+function help() {
+  sheet({ title: 'Kurzanleitung', wide: true, body: `<div class="help">
+    <h4>Lagekarte</h4>
+    <ul><li><b>Zeichen</b>: Taktisches Zeichen wählen, dann auf die Karte tippen (mehrfach möglich).</li>
+    <li><b>Pfeil, Linie, Absperrung, Bereich, Freihand</b>: mit Finger oder Apple Pencil zeichnen. Farbe unten in der Werkzeugleiste.</li>
+    <li><b>Bewegen</b>: Karte verschieben, Zeichen ziehen, Objekt antippen zum Bearbeiten (Beschriftung, Uhrzeit, Löschen).</li>
+    <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
+    <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
+    <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
+    <h4>Grundriss</h4>
+    <ul><li><b>Wand</b>: grob zeichnen – Striche werden automatisch gerade, rechtwinklig und am Raster ausgerichtet. Ein Rechteck in einem Zug wird zu vier Wänden.</li>
+    <li><b>Skizze</b>: frei skizzieren und danach mit <b>Umwandeln</b> in einen Grundriss verwandeln.</li>
+    <li><b>Tür/Fenster</b>: auf eine Wand tippen. Antippen im Modus Bewegen zum Ändern (Breite, Anschlag) oder entlang der Wand ziehen.</li>
+    <li><b>Bewegen</b>: Wand-Ecken ziehen, Wand antippen für Länge oder Löschen.</li>
+    <li><b>+ Geschoss</b>: neues Stockwerk darüber oder darunter, wahlweise mit übernommenem Grundriss. Aktives Geschoss nochmal antippen für Umbenennen, Duplizieren, Löschen.</li></ul>
+    <h4>Teilen</h4><ul><li>Export-Knopf oben: PNG-Bild über das iPad-Teilen-Menü (AirDrop, Mail, Drucken, In Dateien sichern).</li>
+    <li>Alles wird nur auf diesem Gerät gespeichert. Sicherung über „Als Datei sichern“.</li></ul></div>` });
+}
+
+// iPad: Größenänderung / Drehen
+window.addEventListener('resize', () => { resizeMap(); if (document.body.dataset.mode === 'floor') renderFloor(); });
+document.addEventListener('gesturestart', e => e.preventDefault());
+window.addEventListener('beforeunload', () => { if (S.e) persist(); });
+
+// Service Worker
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+// Persistenten Speicher anfragen (Safari löscht sonst ggf. nach längerer Nichtnutzung)
+navigator.storage?.persist?.().catch(() => {});
+
+showHome();
+// Beitritts-Link (#join=…)
+function checkJoinHash() {
+  if (!location.hash.startsWith('#join=')) return;
+  const h = location.hash; history.replaceState(null, '', location.pathname);
+  syncJoin(h, id => openEinsatz(id));
+}
+checkJoinHash();
+window.addEventListener('hashchange', checkJoinHash);
