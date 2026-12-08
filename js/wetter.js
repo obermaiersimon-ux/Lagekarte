@@ -26,6 +26,8 @@ export function wxPlace(e = S.e) {
 }
 
 export async function fetchWeather(lat, lon) {
+  // Datensparsam: nur auf ca. 1 km genau an die Wetterdienste (für Wind/Temperatur ohne Bedeutung)
+  lat = Math.round(lat * 100) / 100; lon = Math.round(lon * 100) / 100;
   const q = `lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&tz=Europe/Berlin`;
   const now = Date.now(), from = new Date(now - 3600e3).toISOString(), to = new Date(now + 13 * 3600e3).toISOString();
   const [cur, fc, al] = await Promise.allSettled([

@@ -33,7 +33,7 @@ export function saveEinsatz(e) {
   writeIndex(list);
 }
 export function deleteEinsatz(id) {
-  localStorage.removeItem(PRE + id);
+  localStorage.removeItem(PRE + id); localStorage.removeItem('lk:sync:' + id);
   writeIndex(listEinsaetze().filter(x => x.id !== id));
 }
 export function createEinsatz({ title, ort = '', stichwort = '' }) {

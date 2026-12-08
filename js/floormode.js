@@ -745,7 +745,7 @@ function editHit(hit) {
   if (hit.type === 'wall') {
     const wall = fl.walls.find(w => w.id === hit.id); if (!wall) return;
     const L = wallInfo(wall).L;
-    const body = `<form class="form" onsubmit="return false"><label>Länge (m)<input class="input" name="len" type="number" step="0.05" min="0.2" value="${L.toFixed(2)}"></label>
+    const body = `<form class="form"><label>Länge (m)<input class="input" name="len" type="number" step="0.05" min="0.2" value="${L.toFixed(2)}"></label>
       <label class="check"><input type="checkbox" name="scaleAll"> Ganzen Grundriss maßstäblich anpassen <small>(z. B. nach Übernahme aus dem Luftbild)</small></label>
       <div class="hint">Ohne Haken wird nur diese Wand vom Startpunkt aus verlängert/verkürzt.</div></form>`;
     return sheet({

@@ -364,7 +364,7 @@ export function radioSVG(forExport = false) {
 
 function editEL() {
   const el = E().el || {};
-  const body = `<form class="form" onsubmit="return false">
+  const body = `<form class="form">
     <label>Einsatzleiter (Name / Funkrufname)<input class="input" name="leiter" value="${esc(el.leiter || '')}" placeholder="z. B. Kdt. Huber, Florian Musterstadt 1"></label>
     <label>Führungskanal Einsatzleitung ↔ Abschnitte<input class="input" name="fk" list="lkFk" value="${esc(el.fk ?? 'ZA-ED')}" placeholder="ZA-ED"></label>
     <datalist id="lkFk"><option value="ZA-ED"></datalist>

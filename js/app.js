@@ -10,6 +10,8 @@ import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
+// Formulare werden nie abgeschickt (Enter in Feldern darf die Seite nicht neu laden)
+document.addEventListener('submit', e => e.preventDefault(), true);
 
 // ---------------------------------------------------------------- Start
 function showHome() {
@@ -51,7 +53,7 @@ $('#newBtn').addEventListener('click', async () => {
   const mode = await beforeNew();
   if (!mode || mode === 'join') return;
   const now = new Date();
-  const body = `<form class="form" onsubmit="return false">
+  const body = `<form class="form">
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
@@ -305,6 +307,7 @@ $('#menuBtn').addEventListener('click', () => {
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
       <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
       <button class="list-btn" data-a="help">Kurzanleitung</button>
+      <button class="list-btn" data-a="dsgvo">Datenschutz</button>
       <button class="list-btn" data-a="upd">App aktualisieren (Version ${APP_VERSION})</button>
     </div>` });
   sh.body.addEventListener('change', e => { if (e.target.name === 'penOnly') { prefs.penOnly = e.target.checked; savePrefs(); } });
@@ -318,6 +321,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'veh') vehicleDlg();
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
+    if (a === 'dsgvo') privacy();
     if (a === 'upd') hardUpdate();
   });
 });
@@ -325,7 +329,7 @@ $('#menuBtn').addEventListener('click', () => {
 function editMeta() {
   const e = S.e;
   sheet({
-    title: 'Einsatzdaten', body: `<form class="form" onsubmit="return false">
+    title: 'Einsatzdaten', body: `<form class="form">
       <label>Einsatz / Stichwort<input class="input" name="title" value="${esc(e.title)}"></label>
       <label>Einsatzort<input class="input" name="ort" value="${esc(e.ort || '')}"></label>
       <label>Zusatz (z. B. Alarmstufe, Einsatznummer)<input class="input" name="stichwort" value="${esc(e.stichwort || '')}"></label></form>`,
@@ -334,6 +338,25 @@ function editMeta() {
       commit(x => { x.title = f.get('title').trim() || x.title; x.ort = f.get('ort').trim(); x.stichwort = f.get('stichwort').trim(); });
     } }],
   });
+}
+
+function privacy() {
+  sheet({ title: 'Datenschutz', wide: true, body: `<div class="help">
+    <h4>Wo die Daten liegen</h4>
+    <ul><li>Einsätze, Kräfte, Meldungen, Aufzeichnungen und Feuerwehrpläne werden nur auf diesem Gerät gespeichert. Kein Tracking, keine Werbung, keine Analyse.</li>
+    <li>Schutz über die Geräteverschlüsselung: Das iPad muss mit Code gesperrt sein.</li>
+    <li>Mit Supabase-Verbindung werden Einsatzdaten zwischen den Tablets der Einheit über Server in Frankfurt abgeglichen (verschlüsselt übertragen, Zugriff nur für eingebuchte Geräte). Dafür ist ein Auftragsverarbeitungsvertrag mit Supabase nötig. Feuerwehrpläne werden nicht hochgeladen.</li>
+    <li>Gelöschte Einsätze werden samt Aufzeichnungen vom Gerät entfernt.</li></ul>
+    <h4>Was an externe Dienste geht</h4>
+    <ul><li><b>Kartenkacheln</b> (Esri, OpenStreetMap, BKG): IP-Adresse und angezeigter Kartenausschnitt.</li>
+    <li><b>Adresssuche</b> (Nominatim/OpenStreetMap): die eingegebene Adresse bzw. die Objektadresse eines Feuerwehrplans.</li>
+    <li><b>Wetter</b> (Bright Sky/DWD, Open-Meteo): Position auf ca. 1 km gerundet.</li>
+    <li>Namen, Telefonnummern, Meldungen, Kräfte und Pläne werden an keinen dieser Dienste übertragen. Die App lässt technisch keine Verbindungen zu anderen Adressen zu.</li></ul>
+    <h4>Bitte beachten</h4>
+    <ul><li>In Meldungen keine Patienten- oder Gesundheitsdaten eintragen.</li>
+    <li>Exportdateien (Einsatz, Pläne) sind nicht verschlüsselt: nur über dienstliche Wege weitergeben und nach Gebrauch löschen.</li>
+    <li>Abgeschlossene Einsätze nach der Nachbereitung löschen (Startseite → Einsatz → Löschen).</li></ul>
+  </div>` });
 }
 
 function help() {
@@ -390,7 +413,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '27';
+export const APP_VERSION = '28';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
