@@ -1,6 +1,7 @@
 /* global L */
 import { S, commit, snapshot, persist, emit, prefs, savePrefs } from './state.js';
 import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
+import { recordDlg } from './record.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { detectRoof } from './detect.js';
@@ -46,17 +47,16 @@ const SYM_PX = { s: 34, m: 46, l: 64 };
 
 let map, objLayer, baseLayers = [], locLayer, imgLayer = null;
 let inited = false, tool = 'select', placingSym = null;
-let tmax = null, playTimer = null;
 let stroke = null;
 
 const find = id => S.e.map.objects.find(o => o.id === id);
-const visible = o => tmax == null || o.t <= tmax;
+// Bei angezeigter Aufzeichnung (S.view) deren Stand, sonst die aktuelle Lage
+const OBJ = () => S.view?.objects || S.e.map.objects;
 
 // ---------------------------------------------------------------- Init
 export function openMap() {
   if (!inited) init();
   const m = S.e.map;
-  tmax = null; stopPlay();
   if (m.center) map.setView(m.center, m.zoom ?? 17, { animate: false });
   else if (m.image) { map.invalidateSize(); map.fitBounds(m.image.bounds, { animate: false, padding: [10, 10] }); }
   else if (m.objects.length) {
@@ -93,8 +93,6 @@ function init() {
   buildControls();
   bindOverlay();
   buildLog();
-  buildTimeline();
-  setInterval(() => { if (S.e && document.body.dataset.mode === 'map') updateTimeline(); }, 30000);
 }
 
 let tileErrors = 0, tileNoticeShown = false;
@@ -296,7 +294,6 @@ function takeBuilding(pts, auto = false) {
 const llArr = ll => [+ll.lat.toFixed(7), +ll.lng.toFixed(7)];
 
 function addObj(o) {
-  if (tmax != null) { tmax = null; toast('Zurück zur aktuellen Lage'); }
   o.id = uid(); o.t = Date.now();
   commit(e => e.map.objects.push(o));
 }
@@ -307,9 +304,8 @@ export function render() {
   objLayer.clearLayers();
   renderImage();
   const order = { area: 0, free: 1, line: 1, barrier: 1, arrow: 2, text: 3, symbol: 4 };
-  const objs = S.e.map.objects.filter(visible).sort((a, b) => order[a.kind] - order[b.kind]);
+  const objs = OBJ().slice().sort((a, b) => order[a.kind] - order[b.kind]);
   for (const o of objs) drawObj(o);
-  updateTimeline();
   renderLog();
 }
 
@@ -492,6 +488,7 @@ function buildControls() {
     <button class="fab" data-act="layers" title="Kartenansicht">${ICON.layers}</button>
     <button class="fab" data-act="locate" title="Mein Standort">${ICON.locate}</button>
     <button class="fab" data-act="park" title="Fahrzeug hier abstellen">${ICON.park}</button>
+    <button class="fab" data-act="rec" title="Aufzeichnungen (alle 15 min)">${ICON.rec}</button>
     <button class="fab" data-act="log" title="Einsatzverlauf">${ICON.list}</button>`;
   c.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act;
@@ -499,6 +496,7 @@ function buildControls() {
     if (a === 'layers') layerDlg();
     if (a === 'locate') locate();
     if (a === 'park') parkVehicle();
+    if (a === 'rec') recordDlg();
     if (a === 'log') { document.body.classList.toggle('log-open'); setTimeout(() => map.invalidateSize(), 260); }
   });
 }
@@ -611,7 +609,6 @@ function parkVehicle() {
 function placeVehicle(v, fix) {
   const old = S.e.map.objects.find(o => o.veh === v.key);
   const name = vehName(v);
-  if (tmax != null) { tmax = null; }
   commit(e => {
     const now = Date.now();
     if (old) {
@@ -660,7 +657,6 @@ function buildLog() {
   });
   p.querySelector('.log-list').addEventListener('click', e => {
     const row = e.target.closest('[data-id]'); if (!row) return;
-    if (e.target.closest('.log-time')) { tmax = +row.dataset.t; render(); return; }
     if (row.dataset.type === 'obj') {
       const o = find(row.dataset.id); if (!o) return;
       if (o.ll) map.setView(o.ll, Math.max(map.getZoom(), 17)); else map.fitBounds(L.polyline(o.pts).getBounds(), { maxZoom: 18, padding: [60, 60] });
@@ -683,9 +679,10 @@ function editLog(id) {
   });
 }
 export function timelineEntries() {
+  const lim = S.view?.t ?? Infinity;
   return [
-    ...S.e.log.map(l => ({ id: l.id, t: l.t, type: 'log', text: l.text })),
-    ...S.e.map.objects.map(o => ({ id: o.id, t: o.t, type: 'obj', text: objText(o), o })),
+    ...S.e.log.filter(l => l.t <= lim).map(l => ({ id: l.id, t: l.t, type: 'log', text: l.text })),
+    ...OBJ().map(o => ({ id: o.id, t: o.t, type: 'obj', text: objText(o), o })),
   ].sort((a, b) => a.t - b.t);
 }
 function renderLog() {
@@ -699,57 +696,11 @@ function renderLog() {
     const ic = r.type === 'obj'
       ? (r.o.kind === 'symbol' ? symbolSVG(r.o.sym, { text: r.o.text }) : `<span class="dot" style="background:${r.o.color}"></span>`)
       : '<span class="dot msg"></span>';
-    return `${dayHead}<div class="log-row ${tmax != null && r.t > tmax ? 'future' : ''}" data-id="${r.id}" data-type="${r.type}" data-t="${r.t}">
-      <button class="log-time" title="Lage zu diesem Zeitpunkt zeigen">${fmtTime(r.t)}</button><span class="log-ic">${ic}</span><span class="log-text">${esc(r.text)}</span></div>`;
+    return `${dayHead}<div class="log-row" data-id="${r.id}" data-type="${r.type}" data-t="${r.t}">
+      <span class="log-time">${fmtTime(r.t)}</span><span class="log-ic">${ic}</span><span class="log-text">${esc(r.text)}</span></div>`;
   }).join('') || '<div class="hint">Noch keine Einträge.</div>';
-  if (tmax == null) list.scrollTop = list.scrollHeight;
+  list.scrollTop = list.scrollHeight;
 }
-
-// ---------------------------------------------------------------- Zeitstrahl
-function tRange() {
-  const ts = [S.e.created, ...S.e.map.objects.map(o => o.t), ...S.e.log.map(l => l.t)];
-  return [Math.min(...ts), Math.max(Date.now(), ...ts)];
-}
-function buildTimeline() {
-  const tl = $('#timeline');
-  tl.innerHTML = `<button class="icon-btn" data-act="play" title="Verlauf abspielen">${ICON.play}</button>
-    <input type="range" min="0" max="1000" value="1000" step="1">
-    <span class="tl-label">Live</span>
-    <button class="btn small" data-act="live">Live</button>`;
-  const range = tl.querySelector('input');
-  range.addEventListener('input', () => {
-    stopPlay();
-    const [a, b] = tRange();
-    const v = +range.value;
-    tmax = v >= 1000 ? null : a + (b - a) * v / 1000;
-    render();
-  });
-  tl.querySelector('[data-act=live]').onclick = () => { stopPlay(); tmax = null; render(); };
-  tl.querySelector('[data-act=play]').onclick = () => (playTimer ? stopPlay() : play());
-}
-function updateTimeline() {
-  const tl = $('#timeline'); if (!tl) return;
-  const [a, b] = tRange();
-  const range = tl.querySelector('input');
-  range.value = tmax == null ? 1000 : Math.round((tmax - a) / Math.max(1, b - a) * 1000);
-  tl.querySelector('.tl-label').textContent = tmax == null ? `Live · ${fmtTime(Date.now())}` : `Rückblick · ${fmtDateTime(tmax)}`;
-  tl.classList.toggle('past', tmax != null);
-  document.body.classList.toggle('replay', tmax != null);
-  tl.querySelector('[data-act=play]').innerHTML = playTimer ? ICON.pause : ICON.play;
-}
-function play() {
-  const times = [...new Set(timelineEntries().map(r => r.t))];
-  if (!times.length) return;
-  let i = 0;
-  tmax = times[0];
-  playTimer = setInterval(() => {
-    i++;
-    if (i >= times.length) { stopPlay(); tmax = null; render(); return; }
-    tmax = times[i]; render();
-  }, 900);
-  render();
-}
-function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; updateTimeline(); } }
 
 // ---------------------------------------------------------------- Export (PNG)
 export async function exportMap() {
@@ -783,7 +734,7 @@ export async function exportMap() {
   ctx.restore();
 
   // Kopf
-  const stand = tmax ?? Date.now();
+  const stand = S.view?.t ?? Date.now();
   ctx.fillStyle = '#e30613'; ctx.fillRect(0, 0, 8, HEAD);
   ctx.fillStyle = '#111'; ctx.font = '700 24px Helvetica, Arial, sans-serif';
   ctx.fillText(S.e.title || 'Lagekarte', 22, 34, W + SIDE - 260);
@@ -835,7 +786,7 @@ async function renderTiles(W, H, SC) {
 }
 
 async function drawObjectsCanvas(ctx) {
-  const objs = S.e.map.objects.filter(visible);
+  const objs = OBJ();
   const P = ll => { const p = map.latLngToContainerPoint(ll); return [p.x, p.y]; };
   const path = (pts, close) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); if (close) ctx.closePath(); };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';

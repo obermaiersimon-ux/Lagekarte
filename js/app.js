@@ -1,6 +1,7 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
+import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
@@ -11,7 +12,7 @@ import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDo
 function showHome() {
   document.body.dataset.screen = 'home';
   syncDisconnect();
-  S.e = null;
+  S.e = null; S.view = null;
   unitTrack(); unitRender();
   const list = listEinsaetze();
   $('#einsatzList').innerHTML = list.length ? list.map(e => `
@@ -36,7 +37,7 @@ $('#einsatzList').addEventListener('click', async e => {
       sh.close();
       if (a === 'open') openEinsatz(id);
       if (a === 'export') exportJSON(ein);
-      if (a === 'del' && await confirmDlg(`„${ein.title}“ endgültig löschen?`, 'Löschen', true)) { deleteEinsatz(id); showHome(); }
+      if (a === 'del' && await confirmDlg(`„${ein.title}“ endgültig löschen?`, 'Löschen', true)) { deleteEinsatz(id); deleteSnaps(id); showHome(); }
     });
     return;
   }
@@ -94,12 +95,19 @@ $('#syncBadge').addEventListener('click', () => unitDlg());
 $('#importFile').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  try { const obj = importEinsatz(JSON.parse(await file.text())); toast('Importiert: ' + obj.title); showHome(); }
+  try {
+    const raw = JSON.parse(await file.text()), snaps = raw?.snaps;
+    if (raw) delete raw.snaps;
+    const obj = importEinsatz(raw);
+    await importSnaps(obj.id, snaps).catch(() => {});
+    toast('Importiert: ' + obj.title + (snaps?.length ? ` (mit ${snaps.length} Aufzeichnungen)` : '')); showHome();
+  }
   catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); }
 });
 
-function exportJSON(e) {
-  const blob = new Blob([JSON.stringify(e)], { type: 'application/json' });
+async function exportJSON(e) {
+  const snaps = await exportSnaps(e.id);
+  const blob = new Blob([JSON.stringify(snaps.length ? { ...e, snaps } : e)], { type: 'application/json' });
   shareOrDownload(blob, safeName(e.title) + '.lagekarte.json');
 }
 
@@ -111,11 +119,13 @@ function openEinsatz(id, fresh = false) {
   $('#eTitle').textContent = e.title;
   setMode(e.lastMode || 'map');
   syncConnect(S.e);
+  startRecording();
   unitTrack(); unitRender();
   if (fresh && e.ort) setTimeout(() => $('#mapCtl [data-act=search]')?.click(), 400);
 }
 
 function setMode(m) {
+  if (m !== 'present') S.view = null;
   document.body.dataset.mode = m;
   $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   if (S.e) { S.e.lastMode = m; }
@@ -128,18 +138,26 @@ function setMode(m) {
 const hhmm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 function renderPresent() {
   if (document.body.dataset.mode !== 'present' || !S.e) return;
-  const e = S.e, rows = timelineEntries();
+  const e = S.e, rows = timelineEntries(), v = S.view;
+  document.body.classList.toggle('viewing', !!v);
   const start = rows.length ? Math.min(e.created || Infinity, rows[0].t) : e.created;
   const dur = Math.max(0, Math.round((Date.now() - start) / 60000));
   $('#presBar').innerHTML = ''
     + (e.stichwort ? `<span class="pm">${esc(e.stichwort)}</span>` : '')
     + (e.ort ? `<span class="pm">${esc(e.ort)}</span>` : '')
     + (start ? `<span class="pm">seit ${hhmm(start)} (${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min)</span>` : '')
-    + `<span class="pc">${hhmm(Date.now())}</span>`;
+    + (v ? viewBar() : '<button class="btn small" data-rec="list">Aufzeichnungen</button>')
+    + `<span class="pc">${hhmm(v ? v.t : Date.now())}</span>`;
   const last = rows.slice(-5).reverse();
-  $('#presLog').innerHTML = last.length ? '<h4>Letzte Meldungen</h4>' + last.map(r => `<div class="pr"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('') : '';
+  $('#presLog').innerHTML = last.length ? `<h4>${v ? 'Meldungen bis ' + hhmm(v.t) : 'Letzte Meldungen'}</h4>` + last.map(r => `<div class="pr"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('') : '';
 }
 setInterval(renderPresent, 20000);
+bindViewBar($('#presBar'));
+recState.onView = snap => {
+  if (snap && document.body.dataset.mode !== 'present') return setMode('present');
+  renderMap(); renderFloor(); renderPresent();
+  if (!snap) toast('Aktuelle Lage');
+};
 
 onChange(() => {
   if (!S.e) return;
@@ -157,7 +175,17 @@ $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data
 $('#backBtn').addEventListener('click', () => { persist(); showHome(); });
 $('#undoBtn').addEventListener('click', () => undo() || toast('Nichts rückgängig zu machen'));
 $('#redoBtn').addEventListener('click', () => redo());
-$('#exportBtn').addEventListener('click', () => (document.body.dataset.mode === 'floor' ? exportFloorDlg() : exportMap()));
+$('#exportBtn').addEventListener('click', () => {
+  const md = document.body.dataset.mode;
+  if (md === 'floor') return exportFloorDlg();
+  if (md === 'map') return exportMap();
+  const sh = sheet({ title: S.view ? 'Aufzeichnung ' + fmtDateTime(S.view.t) + ' exportieren' : 'Exportieren', body: `<div class="list">
+    <button class="list-btn" data-a="map">Lagekarte als Bild</button><button class="list-btn" data-a="floor">Grundriss als Bild</button></div>` });
+  sh.body.addEventListener('click', e => {
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    sh.close(); if (a === 'map') exportMap(); else exportFloorDlg();
+  });
+});
 $('#eTitle').addEventListener('click', editMeta);
 $('#menuBtn').addEventListener('click', () => {
   const sh = sheet({ title: 'Einstellungen', body: `
@@ -165,6 +193,7 @@ $('#menuBtn').addEventListener('click', () => {
     <div class="list">
       <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
+      <button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
       <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
       <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
@@ -176,6 +205,7 @@ $('#menuBtn').addEventListener('click', () => {
     sh.close();
     if (a === 'sb') setupDlg();
     if (a === 'meta') editMeta();
+    if (a === 'rec') recordDlg();
     if (a === 'unit') unitDlg();
     if (a === 'veh') vehicleDlg();
     if (a === 'json') exportJSON(S.e);
@@ -205,7 +235,12 @@ function help() {
     <li><b>Bewegen</b>: Karte verschieben, Zeichen ziehen, Objekt antippen zum Bearbeiten (Beschriftung, Uhrzeit, Löschen).</li>
     <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
-    <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
+    </ul>
+    <h4>Aufzeichnung</h4>
+    <ul><li>Die App sichert Lagekarte und Grundriss automatisch <b>alle 15 Minuten</b> (einstellbar: aus, 5, 10, 15, 30, 60 min), solange der Einsatz geöffnet ist. Unveränderte Stände werden übersprungen.</li>
+    <li>Über den Uhr-Knopf auf der Karte oder ⋯ › <b>Aufzeichnungen</b>: Liste aller Stände, <b>Jetzt aufzeichnen</b>, Abstand ändern.</li>
+    <li>Einen Stand antippen: er erscheint in der Präsentation (Karte und Innenansicht). Mit ◀ ▶ blättern, mit dem Export-Knopf als Bild sichern, „Zur aktuellen Lage“ beendet die Ansicht.</li>
+    <li>Die Aufzeichnungen sind in „Als Datei sichern“ enthalten.</li></ul>
     <h4>Einheit (mehrere Tablets)</h4>
     <ul><li>Einmalig: ⋯ › <b>Einheit</b> › Neue Einheit anlegen. Eigene Tablets mit dem <b>Stammgerät-Link</b> hinzufügen: sie sind sofort frei und immer verbunden, solange die App offen ist.</li>
     <li>Fremde Tablets (Nachbarwehr, KBM …) bekommen den <b>Gast-Link</b>. Sie erscheinen als „wartet auf Freigabe“; ein Stammgerät gibt sie mit einem Tipp frei. Nach Einsatzende ist die Gast-Freigabe automatisch wieder weg.</li>
@@ -218,7 +253,7 @@ function help() {
     <h4>Präsentation</h4>
     <ul><li>Zeigt Lagekarte und Innenansicht nebeneinander (iPad hochkant: untereinander), mit Einsatzdaten, Uhrzeit und den letzten Meldungen. Nur Ansehen: verschieben und zoomen geht, Bearbeiten nicht.</li>
     <li>Ideal für die Lagebesprechung oder per AirPlay auf einem Bildschirm. Mit Mehrgeräte-Sync aktualisiert sich die Präsentation live.</li>
-    <li>Unten bei der Innenansicht das Geschoss wählen, auf der Karte mit dem Zeitstrahl den Verlauf abspielen.</li></ul>
+    <li>Unten bei der Innenansicht das Geschoss wählen. Oben über <b>Aufzeichnungen</b> frühere Stände zeigen.</li></ul>
     <h4>Grundriss</h4>
     <ul><li><b>Wand</b>: grob zeichnen – Striche werden automatisch gerade, rechtwinklig und am Raster ausgerichtet. Ein Rechteck in einem Zug wird zu vier Wänden.</li>
     <li><b>Skizze</b>: frei skizzieren und danach mit <b>Umwandeln</b> in einen Grundriss verwandeln.</li>

@@ -30,6 +30,7 @@ export const ICON = {
   fit: i('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
   ruler: i('<path d="M3 17 17 3l4 4L7 21Z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/>'),
   ghost: i('<rect x="3" y="3" width="13" height="13" stroke-dasharray="2 2"/><rect x="8" y="8" width="13" height="13"/>'),
+  rec: i('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/>'),
   play: i('<path d="M7 4v16l13-8Z" fill="currentColor"/>'),
   pause: i('<path d="M7 4h4v16H7zM14 4h4v16h-4z" fill="currentColor"/>'),
   plus: i('<path d="M12 5v14M5 12h14"/>'),

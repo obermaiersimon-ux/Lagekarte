@@ -32,7 +32,10 @@ let floorId = null;
 const V = { s: 40, ox: 0, oy: 0 };
 let drag = null, preview = null;
 
-const F = () => S.e.floors.find(f => f.id === floorId) || S.e.floors[0];
+// Bei angezeigter Aufzeichnung (S.view) wird deren Stand gezeigt, sonst der aktuelle
+const FL = () => S.view?.floors || S.e.floors;
+const NORTH = () => (S.view ? S.view.north : S.e?.north) || 0;
+const F = () => FL().find(f => f.id === floorId) || FL()[0];
 const toW = p => [(p[0] - V.ox) / V.s, (p[1] - V.oy) / V.s];
 const snapG = v => Math.round(v / GRID) * GRID;
 
@@ -40,7 +43,7 @@ const snapG = v => Math.round(v / GRID) * GRID;
 export function openFloor() {
   if (!inited) init();
   if (!S.e.floors.length) S.e.floors.push(blankFloor('EG'));
-  if (!S.e.floors.some(f => f.id === floorId)) floorId = (S.e.floors.find(f => f.name === 'EG') || S.e.floors[0]).id;
+  if (!FL().some(f => f.id === floorId)) floorId = (FL().find(f => f.name === 'EG') || FL()[0]).id;
   setTool(F().walls.length ? 'hand' : 'wall');
   requestAnimationFrame(() => { fit(); render(); });
 }
@@ -134,8 +137,8 @@ export function render() {
   const svg = $('#floorSvg');
   const r = svg.getBoundingClientRect();
   const fl = F();
-  const idx = S.e.floors.indexOf(fl);
-  const below = idx > 0 ? S.e.floors[idx - 1] : null;
+  const idx = FL().indexOf(fl);
+  const below = idx > 0 ? FL()[idx - 1] : null;
   const x0 = -V.ox / V.s, y0 = -V.oy / V.s, x1 = x0 + r.width / V.s, y1 = y0 + r.height / V.s;
   const minor = V.s >= 14;
   svg.innerHTML = `
@@ -161,7 +164,7 @@ export function render() {
 }
 
 function renderTabs() {
-  const tabs = S.e.floors.slice().reverse().map(f => `<button class="ftab ${f.id === floorId ? 'on' : ''}" data-floor="${f.id}">${esc(f.name)}${f.id === floorId ? ' <span class="more">⋯</span>' : ''}</button>`).join('');
+  const tabs = FL().slice().reverse().map(f => `<button class="ftab ${f.id === floorId ? 'on' : ''}" data-floor="${f.id}">${esc(f.name)}${f.id === floorId ? ' <span class="more">⋯</span>' : ''}</button>`).join('');
   $('#floorTabs').innerHTML = `<button class="ftab add" data-act="addfloor">${ICON.plus}<span>Geschoss</span></button>${tabs}`;
 }
 
@@ -932,7 +935,7 @@ export function exportFloorDlg() {
   });
   sh.body.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
-    sh.close(); exportFloors(a === 'all' ? S.e.floors.slice().reverse() : [F()]);
+    sh.close(); exportFloors(a === 'all' ? FL().slice().reverse() : [F()]);
   });
 }
 
@@ -959,7 +962,7 @@ async function exportFloors(floors) {
     <rect width="8" height="${HEAD - 10}" fill="#e30613"/>
     <text x="22" y="32" font-size="24" font-weight="700">${esc(S.e.title)} – Grundriss</text>
     <text x="22" y="54" font-size="14" fill="#555">${esc([S.e.stichwort, S.e.ort].filter(Boolean).join(' · '))}</text>
-    <text x="${W - 18}" y="32" font-size="14" text-anchor="end" fill="#555">Stand ${esc(fmtDateTime(Date.now()))}</text>
+    <text x="${W - 18}" y="32" font-size="14" text-anchor="end" fill="#555">Stand ${esc(fmtDateTime(S.view?.t ?? Date.now()))}</text>
     <text x="${W - 18}" y="54" font-size="12" text-anchor="end" fill="#888">Raster 1 m · Skizze, nicht maßstabsgetreu</text>
     ${compassSVG(W - 60, HEAD + 40, 30)}
     ${body}</svg>`;
@@ -973,7 +976,7 @@ async function exportFloors(floors) {
 
 // ---------------------------------------------------------------- Nordpfeil
 // S.e.north: Richtung Norden im Plan, Grad im Uhrzeigersinn ab „oben“ (aus dem Luftbild übernommen oder von Hand gesetzt)
-export function compassSVG(cx, cy, r, deg = S.e?.north || 0) {
+export function compassSVG(cx, cy, r, deg = NORTH()) {
   return `<g transform="translate(${cx} ${cy}) rotate(${deg})">
     <circle r="${r}" fill="rgba(255,255,255,.92)" stroke="#1b1d21" stroke-width="${r * 0.05}"/>
     <path d="M0 ${-r * 0.82} L${r * 0.26} 0 L${-r * 0.26} 0Z" fill="#e30613"/>
@@ -983,7 +986,7 @@ export function compassSVG(cx, cy, r, deg = S.e?.north || 0) {
 function renderCompass() {
   const c = $('#floorCompass'); if (!c) return;
   c.innerHTML = `<svg viewBox="-34 -40 68 74" width="68" height="74">${compassSVG(0, 0, 26)}</svg>`;
-  c.title = `Norden: ${S.e.north || 0}°`;
+  c.title = `Norden: ${NORTH()}°`;
 }
 function compassDlg() {
   const cur = S.e.north || 0;

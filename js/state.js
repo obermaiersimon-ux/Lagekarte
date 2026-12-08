@@ -56,7 +56,7 @@ export function importEinsatz(obj) {
 }
 
 // ---------- aktueller Einsatz + Undo ----------
-export const S = { e: null, undo: [], redo: [], listeners: new Set() };
+export const S = { e: null, view: null, undo: [], redo: [], listeners: new Set() };   // view: angezeigte Aufzeichnung (nur Ansicht)
 
 export function setCurrent(e) { S.e = e; S.undo = []; S.redo = []; emit(); }
 export function onChange(fn) { S.listeners.add(fn); }
@@ -81,7 +81,7 @@ export function redo() {
 
 // ---------- Einstellungen ----------
 export const prefs = Object.assign(
-  { penOnly: false, showTimes: true, showLabels: true, color: '#e30613', symSize: 'm', dims: true, ghost: true, lastCat: 'fzg' },
+  { penOnly: false, showTimes: true, showLabels: true, color: '#e30613', symSize: 'm', dims: true, ghost: true, lastCat: 'fzg', recMin: 15 },
   (() => { try { return JSON.parse(localStorage.getItem(PREFS)) || {}; } catch { return {}; } })(),
 );
 export function savePrefs() { localStorage.setItem(PREFS, JSON.stringify(prefs)); }
