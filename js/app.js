@@ -3,6 +3,7 @@ import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, ve
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName } from './wetter.js';
+import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
 import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
@@ -89,6 +90,8 @@ fetch('demo/karte.jpg', { method: 'HEAD' }).then(r => {
 }).catch(() => {});
 
 $('#importBtn').addEventListener('click', () => $('#importFile').click());
+$('#plansBtn').addEventListener('click', () => planLibDlg());
+window.addEventListener('lk:plans', () => renderMenu());
 $('#joinBtn').addEventListener('click', async () => {
   const c = await promptDlg('Einheit beitreten', '', 'Einladungslink einfügen');
   if (c) joinUnit(c);
@@ -159,6 +162,7 @@ const TILE_ICONS = {
   radio: TI('<rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v3M5 14v-3h14v3"/><rect x="2" y="14" width="6" height="5" rx="1"/><rect x="9" y="14" width="6" height="5" rx="1"/><rect x="16" y="14" width="6" height="5" rx="1"/>'),
   weather: TI('<path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h8"/>'),
   present: TI('<rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 4v13M8 21h8M12 17v4"/>'),
+  plans: TI('<path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><rect x="7" y="11" width="10" height="7"/><path d="M7 14h5v4"/>'),
   log: TI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
   rec: TI('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>'),
 };
@@ -176,6 +180,7 @@ function renderMenu() {
     ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
     ['weather', 'Wetter', e.weather?.cur ? `Wind ${windText(e.weather).replace(/ \(\d+°\)/, '').replace(/ \(Bft \d+\)/, '')}` : 'Wind, Temperatur, Warnungen', '#0057b8'],
     ['present', 'Präsentation', 'Alles auf einen Blick für den großen Bildschirm', '#34c759'],
+    ['plans', 'Feuerwehrpläne', (() => { const n = nearPlans(e); return n.length ? `In der Nähe: ${n.map(p => p.name).join(', ')}` : `${allPlans().length} Objekt${allPlans().length === 1 ? '' : 'e'} – keiner in der Nähe`; })(), '#c2185b'],
     ['log', 'Einsatzverlauf', last ? hhmm(last.t) + ' ' + last.text : '', '#6b7280'],
   ];
   $('#menuView').innerHTML = `<div class="page menu-page">
@@ -183,7 +188,7 @@ function renderMenu() {
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
       <button class="btn" data-menu="meta">Einsatzdaten</button></div>
-    <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' ? 'data-menu="log"' : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
+    <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     <div class="tiles small">
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
     </div>
@@ -194,6 +199,7 @@ $('#menuView').addEventListener('click', e => {
   const a = e.target.closest('[data-menu]')?.dataset.menu;
   if (a === 'meta') editMeta();
   if (a === 'rec') recordDlg();
+  if (a === 'plans') planLibDlg();
   if (a === 'log') { setMode('map'); document.body.classList.add('log-open'); setTimeout(resizeMap, 260); }
 });
 
@@ -384,7 +390,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '25';
+export const APP_VERSION = '26';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;

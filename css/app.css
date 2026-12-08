@@ -447,3 +447,29 @@ body[data-mode=present] .map-cap { display: block; }
   body[data-mode=present] #presSide { grid-column: 2; grid-row: 4; }
   body[data-mode=present] .pres-panel { font-size: 12px; }
 }
+/* Feuerwehrpläne */
+.plan-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.plan-list { display: flex; flex-direction: column; gap: 8px; }
+.plan-card { display: flex; align-items: center; gap: 12px; background: #f5f6f8; border-radius: 10px; padding: 8px; cursor: pointer; }
+.plan-card img { width: 74px; height: 74px; object-fit: cover; object-position: top; border-radius: 6px; background: #fff; border: 1px solid var(--line); flex: none; }
+.plan-card .pc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.plan-card .pc-main span { color: #444; font-size: 14px; }
+.plan-card small { color: var(--muted); font-size: 12px; }
+.plan-card em { color: var(--red); font-style: normal; font-weight: 600; }
+.plan-viewer { position: fixed; inset: 0; z-index: 2500; background: #2b2e34; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
+.plan-viewer header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--dark); color: #fff; }
+.plan-viewer .icon-btn { color: #fff; }
+.pv-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pv-title span { color: #cfd3d9; font-size: 13px; }
+.pv-pages { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.pv-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 6px 14px; background: #fff4d6; font-size: 14px; }
+.pv-stage { flex: 1; position: relative; overflow: hidden; touch-action: none; }
+.pv-stage canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 4px 20px rgba(0,0,0,.5); background: #fff; }
+.pv-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
+.fwp-icon { background: none; border: 0; }
+.fwp { background: #fff; color: #e30613; border: 2.5px solid #e30613; border-radius: 4px; font: 800 12px/18px Helvetica, Arial, sans-serif; text-align: center; width: 34px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.plan-hint-box { position: absolute; bottom: calc(var(--sab) + 14px); left: 50%; transform: translateX(-50%); z-index: 790; }
+.plan-hint-box:empty { display: none; }
+.plan-hint { display: flex; align-items: center; gap: 8px; border: 0; background: #fff; border-radius: 20px; padding: 6px 14px 6px 6px; box-shadow: var(--shadow); font-size: 14px; }
+.plan-hint .fwp { width: auto; padding: 0 5px; }
+.plan-viewer header .btn { color: #1b1d21; }
