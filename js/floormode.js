@@ -370,8 +370,8 @@ function bindGestures() {
         const pts = preview.map(toW); preview = null; $('#fPreview').innerHTML = '';
         if (isTap || pathLen(pts) < 0.3) return;
         if (tool === 'sketch') return commit(() => F().sketch.push({ id: uid(), pts: rdp(pts, 1.2 / V.s).map(q => q.map(f3)) }));
-        const walls = strokeToWalls(pts, F().walls);
-        if (walls.length) commit(() => { F().walls.push(...walls); cleanupWalls(F()); });
+        const probe = strokeToWalls(pts, F().walls);
+        if (probe.length) commit(() => addStrokeToFloor(F(), pts));
         return;
       }
       if (!isTap) return;
@@ -432,7 +432,7 @@ function projLine(pt, p, d) { const t = (pt[0] - p[0]) * d[0] + (pt[1] - p[1]) *
 export function strokeToWalls(pts, existing, scale = V.s, opt = {}) {
   const total = pathLen(pts);
   if (total < 0.3) return [];
-  const eps = opt.eps ?? Math.max(0.18, 9 / scale, total * 0.035);
+  const eps = opt.eps ?? Math.max(0.18, 9 / scale, Math.min(total * 0.035, 0.45));
   let simp = rdp(pts, eps);
   if (simp.length < 2) return [];
   let closed = simp.length >= 4 && dist(simp[0], simp[simp.length - 1]) < Math.max(0.5, total * 0.12);
@@ -449,8 +449,15 @@ export function strokeToWalls(pts, existing, scale = V.s, opt = {}) {
     segs.push({ a, b, L, ang, mx: (a[0] + b[0]) / 2 * L, my: (a[1] + b[1]) / 2 * L });
   }
   // kurze Stücke weglassen, gleichgerichtete zusammenfassen
-  const minL = opt.minL ?? Math.max(0.2, total * 0.04);
+  const minL = opt.minL ?? Math.max(0.2, Math.min(total * 0.04, 0.7));
   if (segs.length > 1) segs = segs.filter(s => s.L >= minL);
+  // kurze schräge Haken zwischen zwei achsparallelen Kanten (Überschwinger an Ecken) entfernen
+  const isAxis = a => Math.abs(Math.sin(2 * a)) < 1e-6;
+  if (!opt.keepHooks) segs = segs.filter((sg, i) => {
+    if (isAxis(sg.ang) || sg.L > 1.2) return true;
+    const pv = segs[i - 1] || (closed ? segs[segs.length - 1] : null), nx = segs[i + 1] || (closed ? segs[0] : null);
+    return !(pv && nx && isAxis(pv.ang) && isAxis(nx.ang));
+  });
   const merged = [];
   for (const s of segs) {
     const last = merged[merged.length - 1];
@@ -514,6 +521,26 @@ export function strokeToWalls(pts, existing, scale = V.s, opt = {}) {
     }
   }
 
+  // Kanten an parallele Bestandswände in der Nähe anlegen (gleiche Flucht), Winkel bleiben erhalten
+  const snapR0 = Math.max(0.35, 16 / scale);
+  for (const ln of lines) {
+    const n0 = [-ln.d[1], ln.d[0]];
+    const ext = [ln.s.a, ln.s.b].map(q => (q[0] - ln.p[0]) * ln.d[0] + (q[1] - ln.p[1]) * ln.d[1]);
+    const e0 = Math.min(...ext), e1 = Math.max(...ext);
+    let best = null;
+    for (const x of existing) {
+      const ux = unit(x);
+      if (Math.abs(cross(ln.d, ux)) > 0.02) continue;
+      const off = (x.a[0] - ln.p[0]) * n0[0] + (x.a[1] - ln.p[1]) * n0[1];
+      if (Math.abs(off) > snapR0) continue;
+      const xs = [x.a, x.b].map(q => (q[0] - ln.p[0]) * ln.d[0] + (q[1] - ln.p[1]) * ln.d[1]);
+      const gap = Math.max(Math.min(...xs) - e1, e0 - Math.max(...xs), 0);
+      if (gap > 3) continue;
+      if (best == null || Math.abs(off) < Math.abs(best)) best = off;
+    }
+    if (best != null) { ln.p = [ln.p[0] + n0[0] * best, ln.p[1] + n0[1] * best]; ln.locked = true; }
+  }
+
   // Eckpunkte
   const verts = [];
   const n = lines.length;
@@ -527,8 +554,10 @@ export function strokeToWalls(pts, existing, scale = V.s, opt = {}) {
   // Rasterfang + Fang an bestehende Wände
   const snapR = Math.max(0.35, 16 / scale);
   const ends = existing.flatMap(w => [w.a, w.b]);
-  const snapped = verts.map(v => {
-    let best = null, bd = snapR;
+  const snapped = verts.map((v, vi) => {
+    // offene Strich-Enden werden später entlang der eigenen Richtung an Wände angeschlossen
+    if (!closed && (vi === 0 || vi === verts.length - 1) && !opt.snapEnds) return [snapG(v[0]), snapG(v[1])];
+    let best = null, bd = closed ? 0.2 : snapR;
     for (const e of ends) { const d = dist(v, e); if (d < bd) { bd = d; best = e; } }
     if (best) return best.slice();
     for (const w of existing) {
@@ -557,16 +586,97 @@ function convertSketch() {
   if (!fl.sketch.length) return toast('Keine Skizze vorhanden – zuerst mit „Skizze“ zeichnen');
   commit(() => {
     const f = F();
-    for (const s of f.sketch) f.walls.push(...strokeToWalls(s.pts, f.walls));
+    for (const s of f.sketch) addStrokeToFloor(f, s.pts);
     f.sketch = [];
-    cleanupWalls(f);
   });
   toast('Skizze in Grundriss umgewandelt');
   if (tool === 'sketch') setTool('hand');
 }
 
+// Einen gezeichneten Strich als Wände in ein Geschoss übernehmen
+export function addStrokeToFloor(fl, pts, scale = V.s) {
+  const walls = integrate(fl.walls, strokeToWalls(pts, fl.walls, scale), scale);
+  fl.walls.push(...walls);
+  cleanupWalls(fl);
+  return walls.length;
+}
+
+const unit = w => { const L = dist(w.a, w.b) || 1e-9; return [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L]; };
+const cross = (u, v) => u[0] * v[1] - u[1] * v[0];
+// Schnitt Gerade (p + s*u) mit Strecke a-b: liefert s oder null
+function raySeg(p, u, a, b) {
+  const d = [b[0] - a[0], b[1] - a[1]], den = cross(u, d);
+  if (Math.abs(den) < 1e-9) return null;
+  const w = [a[0] - p[0], a[1] - p[1]];
+  const s = cross(w, d) / den, t = cross(w, u) / den;
+  return t >= -0.03 && t <= 1.03 ? s : null;
+}
+
+// Neue Wände mit dem Bestand verbinden: Enden verlängern/kürzen, Überlappungen entfernen
+function integrate(existing, walls, scale) {
+  const R = Math.max(0.9, 30 / scale);
+  // 1) freie Enden entlang der eigenen Richtung bis zur nächsten Wand führen
+  const shared = p => walls.filter(w => dist(w.a, p) < 1e-6 || dist(w.b, p) < 1e-6).length > 1;
+  for (const w of walls) {
+    for (const k of ['a', 'b']) {
+      const e = w[k];
+      if (shared(e)) continue;
+      const other = k === 'a' ? w.b : w.a, u = k === 'a' ? unit({ a: w.b, b: w.a }) : unit(w);
+      let best = null;
+      for (const x of [...existing, ...walls]) {
+        if (x === w) continue;
+        if (Math.abs(cross(u, unit(x))) < 0.2) continue;   // nur quer liegende Wände
+        const sHit = raySeg(e, u, x.a, x.b);
+        if (sHit == null || Math.abs(sHit) > R) continue;
+        if (dist(other, [e[0] + u[0] * sHit, e[1] + u[1] * sHit]) < 0.3) continue;
+        if (!best || Math.abs(sHit) < Math.abs(best)) best = sHit;
+      }
+      if (best != null) w[k] = [f3(e[0] + u[0] * best), f3(e[1] + u[1] * best)];
+    }
+  }
+  // 2) Stücke, die auf vorhandenen Wänden liegen, weglassen
+  const out = [];
+  for (const w of walls) {
+    const u = unit(w), L = dist(w.a, w.b);
+    let parts = [[0, L]];
+    for (const x of existing) {
+      if (Math.abs(cross(u, unit(x))) > 0.03) continue;
+      if (segDist(x.a, w.a, w.b) > 0.2 && segDist(x.b, w.a, w.b) > 0.2 && segDist(w.a, x.a, x.b) > 0.2) continue;
+      const off = Math.abs(cross([x.a[0] - w.a[0], x.a[1] - w.a[1]], u));
+      if (off > 0.15) continue;
+      const t1 = (x.a[0] - w.a[0]) * u[0] + (x.a[1] - w.a[1]) * u[1], t2 = (x.b[0] - w.a[0]) * u[0] + (x.b[1] - w.a[1]) * u[1];
+      const lo = Math.min(t1, t2), hi = Math.max(t1, t2);
+      parts = parts.flatMap(([p0, p1]) => (hi <= p0 || lo >= p1 ? [[p0, p1]] : [[p0, lo], [hi, p1]].filter(([q0, q1]) => q1 - q0 > 0.25)));
+    }
+    for (const [p0, p1] of parts) {
+      const a = p0 < 0.01 ? w.a : [f3(w.a[0] + u[0] * p0), f3(w.a[1] + u[1] * p0)];
+      const b = p1 > L - 0.01 ? w.b : [f3(w.a[0] + u[0] * p1), f3(w.a[1] + u[1] * p1)];
+      out.push({ id: parts.length === 1 ? w.id : uid(), a, b });
+    }
+  }
+  return out;
+}
+
 // doppelte/entartete Wände entfernen
-function cleanupWalls(fl) {
+export function cleanupWalls(fl) {
+  // überstehende Enden (bis 0,5 m über eine Einmündung/Ecke hinaus) abschneiden
+  for (const w of fl.walls) {
+    for (const k of ['a', 'b']) {
+      const e = w[k];
+      if (fl.walls.some(x => x !== w && segDist(e, x.a, x.b) < 0.03)) continue;
+      const u = k === 'a' ? unit(w) : unit({ a: w.b, b: w.a });   // vom Ende nach innen
+      let best = null;
+      for (const x of fl.walls) {
+        if (x === w || Math.abs(cross(u, unit(x))) < 0.2) continue;
+        const sHit = raySeg(e, u, x.a, x.b);
+        if (sHit != null && sHit > 0.01 && sHit < 0.5 && (best == null || sHit < best)) best = sHit;
+      }
+      if (best != null && dist(w.a, w.b) - best > 0.3) {
+        w[k] = [f3(e[0] + u[0] * best), f3(e[1] + u[1] * best)];
+        if (k === 'a') for (const o of fl.openings) if (o.wall === w.id) o.pos = Math.max(o.w / 2, o.pos - best);
+      }
+    }
+  }
   const seen = new Set();
   fl.walls = fl.walls.filter(w => {
     if (dist(w.a, w.b) < 0.1) return false;

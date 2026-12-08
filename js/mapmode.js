@@ -278,7 +278,7 @@ function takeBuilding(pts, auto = false) {
   m = m.map(([x, y]) => [x * ca - y * sa, x * sa + y * ca]);
   const minX = Math.min(...m.map(p => p[0])), minY = Math.min(...m.map(p => p[1]));
   m = m.map(([x, y]) => [x - minX + 1, y - minY + 1]);
-  const walls = strokeToWalls(m, [], 1 / mpp, auto ? { eps: Math.max(0.6, 6 * mpp), minL: Math.max(1, 10 * mpp), ortho: true, strict: true, jog: Math.max(3.5, 30 * mpp) } : { eps: Math.max(0.4, 5 * mpp), minL: Math.max(0.6, 8 * mpp) });
+  const walls = strokeToWalls(m, [], 1 / mpp, auto ? { eps: Math.max(0.6, 6 * mpp), minL: Math.max(1, 10 * mpp), ortho: true, strict: true, jog: Math.max(3, 18 * mpp) } : { eps: Math.max(0.4, 5 * mpp), minL: Math.max(0.6, 8 * mpp) });
   if (walls.length < 3) return toast('Umriss nicht erkannt – bitte langsamer und geschlossen umfahren', 4000);
   const outline = pts.map(p => llArr(map.containerPointToLatLng(L.point(p[0], p[1]))));
   const finish = replace => {

@@ -19,6 +19,8 @@ export function detectRoof(rgba, inside, w, h) {
     F[i * 3 + 1] = (r - g) * 1.2;
     F[i * 3 + 2] = ((r + g) / 2 - b) * 1.2;
   }
+  // schwach geglättete Kopie für die Kantenverfeinerung
+  const F1 = F.slice(); blurFeatures(F1, w, h, 1);
   // leichte Glättung gegen Dachziegel-Textur
   blurFeatures(F, w, h, 2);
 
@@ -107,6 +109,9 @@ export function detectRoof(rgba, inside, w, h) {
     for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !M[j] && !out[j]) { out[j] = 1; q[qt++] = j; }
   }
   for (let i = 0; i < N; i++) if (!out[i] && !M[i]) { M[i] = 1; area++; }
+  refineEdge(M, F1, inside, w, h);
+  keepLargest(M, w, h);
+  area = 0; for (let i = 0; i < N; i++) area += M[i];
 
   // Deckt das Ergebnis den Kern des Lassos ab? (sonst fehlt z. B. ein Gebäudeflügel)
   let cTot = 0, cHit = 0;
@@ -117,6 +122,54 @@ export function detectRoof(rgba, inside, w, h) {
   if (ratio < 0.08 || ratio > 0.97) return null;
   const contour = trace(M, w, h);
   return contour && contour.length > 8 ? { pts: contour, ratio } : null;
+}
+
+function keepLargest(M, w, h) {
+  const N = w * h, comp = new Int32Array(N).fill(-1), q = new Int32Array(N), size = [];
+  for (let s = 0; s < N; s++) {
+    if (!M[s] || comp[s] >= 0) continue;
+    const c = size.length; let qh = 0, qt = 0; q[qt++] = s; comp[s] = c;
+    while (qh < qt) {
+      const i = q[qh++], x = i % w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < N && M[j] && comp[j] < 0) { comp[j] = c; q[qt++] = j; }
+    }
+    size.push(qt);
+  }
+  if (size.length < 2) return;
+  const best = size.indexOf(Math.max(...size));
+  for (let i = 0; i < N; i++) if (M[i] && comp[i] !== best) M[i] = 0;
+}
+
+// Randpixel neu zuordnen: die starke Glättung lässt Mischpixel am Dachrand oft
+// in eine eigene Gruppe fallen -> Umriss wäre 1-3 px zu klein.
+function refineEdge(M, F, inside, w, h) {
+  const N = w * h, inner = erode(M, w, h, 4), outer = dilate(M, w, h, 4);
+  const mi = [0, 0, 0, 0], mo = [0, 0, 0, 0];
+  for (let i = 0; i < N; i++) {
+    const t = inner[i] ? mi : (!outer[i] && inside[i]) ? mo : null;
+    if (t) { t[0] += F[i * 3]; t[1] += F[i * 3 + 1]; t[2] += F[i * 3 + 2]; t[3]++; }
+  }
+  if (mi[3] < 20 || mo[3] < 20) return;
+  // Hintergrund nahe am Dach getrennt mitteln (Wiese, Straße, Schatten können verschieden sein)
+  const band = dilate(M, w, h, 7), mb = [0, 0, 0, 0];
+  for (let i = 0; i < N; i++) if (band[i] && !outer[i] && inside[i]) { mb[0] += F[i * 3]; mb[1] += F[i * 3 + 1]; mb[2] += F[i * 3 + 2]; mb[3]++; }
+  const ci = mi.slice(0, 3).map(v => v / mi[3]);
+  const bgs = [mo.slice(0, 3).map(v => v / mo[3])];
+  if (mb[3] > 20) bgs.push(mb.slice(0, 3).map(v => v / mb[3]));
+  const d2 = (i, c) => (F[i * 3] - c[0]) ** 2 + (F[i * 3 + 1] - c[1]) ** 2 + (F[i * 3 + 2] - c[2]) ** 2;
+  const R = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (inner[i]) { R[i] = 1; continue; }
+    if (!outer[i] || !inside[i]) continue;
+    const dr = d2(i, ci), db = Math.min(...bgs.map(c => d2(i, c)));
+    R[i] = dr < db ? 1 : 0;
+  }
+  // Ausreißer glätten (Mehrheit im 3×3-Fenster), nur im Randband
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (inner[i] || !outer[i]) { M[i] = R[i]; continue; }
+    let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += R[i + dy * w + dx];
+    M[i] = s >= 5 ? 1 : 0;
+  }
 }
 
 function chamfer(d, w, h) {
