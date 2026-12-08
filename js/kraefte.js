@@ -240,6 +240,7 @@ export function renderRadio() {
   </div>`;
 }
 
+export const poolCount = () => (S.e ? poolItems().length : 0);
 // Nicht zugeordnete Einheiten + Fahrzeuge der Lagekarte, die noch nicht erfasst sind
 function poolItems() {
   const e = E(), ids = new Set(['el', ...(e.sections || []).map(s => s.id)]);

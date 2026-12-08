@@ -42,6 +42,7 @@
     <button class="sync-badge" id="syncBadge" hidden aria-label="Gemeinsam bearbeiten"></button>
     <button class="host-tag" id="hostTag" hidden></button>
     <div class="seg" id="modeSeg">
+      <button data-mode="menu" class="seg-home" aria-label="Übersicht" title="Übersicht"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
       <button data-mode="map">Lagekarte</button>
       <button data-mode="floor">Grundriss</button>
       <button data-mode="forces">Kräfte</button>
@@ -81,6 +82,7 @@
       <div class="pres-cap">Innenansicht</div>
     </section>
 
+    <section id="menuView" class="view pageview"></section>
     <section id="forceView" class="view pageview"></section>
     <section id="radioView" class="view pageview"></section>
     <section id="weatherView" class="view pageview"></section>
