@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries } from './mapmode.js';
+import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { ICON } from './icons.js';
 import { connect as syncConnect, disconnect as syncDisconnect, shareDlg, setupDlg, join as syncJoin } from './sync.js';
@@ -159,6 +159,7 @@ $('#menuBtn').addEventListener('click', () => {
       <button class="list-btn" data-a="share">Gemeinsam bearbeiten (mehrere Geräte)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
       <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
+      <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
       <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
       <button class="list-btn" data-a="help">Kurzanleitung</button>
     </div>` });
@@ -169,6 +170,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'share') shareDlg();
     if (a === 'sb') setupDlg();
     if (a === 'meta') editMeta();
+    if (a === 'veh') vehicleDlg();
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
   });
@@ -197,6 +199,9 @@ function help() {
     <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
     <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
+    <h4>Fahrzeug abstellen</h4>
+    <ul><li>Unter ⋯ › <b>Mein Fahrzeug</b> einmal festlegen, zu welchem Fahrzeug dieses Tablet gehört (Zeichen, Text, Funkrufname).</li>
+    <li>Am Einsatzort am Fahrzeug den Knopf <b>Fahrzeug abstellen</b> (rechts auf der Karte) drücken, Genauigkeit abwarten, <b>Hier fixieren</b>. Das Fahrzeug steht dann fest auf der Lagekarte, auch wenn das Tablet weggetragen wird. Erneut drücken versetzt es.</li></ul>
     <h4>Präsentation</h4>
     <ul><li>Zeigt Lagekarte und Innenansicht nebeneinander (iPad hochkant: untereinander), mit Einsatzdaten, Uhrzeit und den letzten Meldungen. Nur Ansehen: verschieben und zoomen geht, Bearbeiten nicht.</li>
     <li>Ideal für die Lagebesprechung oder per AirPlay auf einem Bildschirm. Mit Mehrgeräte-Sync aktualisiert sich die Präsentation live.</li>

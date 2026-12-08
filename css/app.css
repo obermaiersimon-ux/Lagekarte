@@ -243,3 +243,7 @@ body[data-mode=present] .pres-cap { display: block; position: absolute; left: 10
 @media (orientation: portrait) {
   body[data-mode=present] main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr); }
 }
+
+.veh-pal .pal-item.on { border: 2px solid var(--red); background: #fff1f1; }
+.gps-state { font-size: 17px; margin: 12px 0 6px; }
+.gps-state .warn { color: #b45309; }

@@ -493,12 +493,14 @@ function buildControls() {
     <button class="fab" data-act="search" title="Adresse suchen">${ICON.search}</button>
     <button class="fab" data-act="layers" title="Kartenansicht">${ICON.layers}</button>
     <button class="fab" data-act="locate" title="Mein Standort">${ICON.locate}</button>
+    <button class="fab" data-act="park" title="Fahrzeug hier abstellen">${ICON.park}</button>
     <button class="fab" data-act="log" title="Einsatzverlauf">${ICON.list}</button>`;
   c.addEventListener('click', e => {
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (a === 'search') searchDlg();
     if (a === 'layers') layerDlg();
     if (a === 'locate') locate();
+    if (a === 'park') parkVehicle();
     if (a === 'log') { document.body.classList.toggle('log-open'); setTimeout(() => map.invalidateSize(), 260); }
   });
 }
@@ -554,6 +556,78 @@ function searchDlg() {
     } catch { res.innerHTML = '<div class="hint">Suche nicht möglich (offline?).</div>'; }
   });
 }
+// ---------------------------------------------------------------- Eigenes Fahrzeug (GPS des Tablets)
+// Jedes Tablet gehört zu einem Fahrzeug (Einstellung nur auf diesem Gerät). „Fahrzeug abstellen“
+// fixiert den aktuellen GPS-Standort einmalig – danach darf das Tablet das Fahrzeug verlassen.
+export function vehicleDlg(after) {
+  const v = prefs.myVeh || { sym: 'fw-hlf', text: '', label: '' };
+  const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
+  const fz = SYMBOLS.filter(s => s.cat === 'fzg');
+  body.innerHTML = `<div class="hint">Gilt nur für dieses Tablet. Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
+    <div class="palette veh-pal">${fz.map(s => `<button type="button" class="pal-item ${s.id === v.sym ? 'on' : ''}" data-id="${s.id}">${symbolSVG(s.id)}<span>${esc(s.name)}</span></button>`).join('')}</div>
+    <label>Text im Zeichen<input class="input" name="text" value="${esc(v.text || '')}" placeholder="z. B. HLF 20"></label>
+    <label>Funkrufname<input class="input" name="label" value="${esc(v.label || '')}" placeholder="z. B. Florian Taufkirchen 40/1"></label>`;
+  let sym = v.sym;
+  body.querySelector('.veh-pal').addEventListener('click', e => {
+    const it = e.target.closest('.pal-item'); if (!it) return;
+    sym = it.dataset.id; $$('.veh-pal .pal-item', body).forEach(b => b.classList.toggle('on', b === it));
+  });
+  sheet({ title: 'Mein Fahrzeug', body, wide: true, buttons: [
+    ...(prefs.myVeh ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
+    { label: 'Abbrechen' },
+    { label: 'Speichern', cls: 'primary', onClick: () => {
+      const f = new FormData(body);
+      prefs.myVeh = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
+      savePrefs(); after?.();
+    } },
+  ] });
+}
+function vehName(v) { return v.text || symbolById(v.sym)?.name || 'Fahrzeug'; }
+function parkVehicle() {
+  if (!prefs.myVeh) return vehicleDlg(parkVehicle);
+  if (!navigator.geolocation) return toast('Dieses Gerät liefert keinen Standort');
+  const v = prefs.myVeh;
+  let best = null, watch = null;
+  const body = document.createElement('div');
+  body.innerHTML = `<div class="edit-head">${symbolSVG(v.sym, { text: v.text })}<b>${esc(vehName(v))}${v.label ? ' – ' + esc(v.label) : ''}</b></div>
+    <div class="gps-state">Standort wird ermittelt …</div>
+    <div class="hint">Am besten im oder direkt am Fahrzeug stehen. Die Genauigkeit wird in den ersten Sekunden meist besser. <button type="button" class="btn small" data-act="veh">Fahrzeug ändern</button></div>`;
+  const stop = () => { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; };
+  const sh = sheet({ title: 'Fahrzeug abstellen', body, buttons: [
+    { label: 'Abbrechen', onClick: stop },
+    { label: 'Hier fixieren', cls: 'primary', onClick: () => { if (!best) { toast('Noch kein Standort – bitte kurz warten'); return false; } stop(); placeVehicle(v, best); } },
+  ] });
+  body.querySelector('[data-act=veh]').onclick = () => { stop(); sh.close(); vehicleDlg(parkVehicle); };
+  const fixBtn = sh.el.querySelector('.sheet-foot .btn.primary'); if (fixBtn) fixBtn.disabled = true;
+  const st = body.querySelector('.gps-state');
+  watch = navigator.geolocation.watchPosition(p => {
+    if (!best || p.coords.accuracy <= best.acc) best = { ll: [+p.coords.latitude.toFixed(7), +p.coords.longitude.toFixed(7)], acc: p.coords.accuracy };
+    const a = Math.round(best.acc);
+    st.innerHTML = `Standort gefunden: Genauigkeit <b>± ${a} m</b>${a > 30 ? ' <span class="warn">– noch ungenau, kurz warten</span>' : ' ✓'}`;
+    if (fixBtn) fixBtn.disabled = false;
+  }, err => {
+    st.textContent = err.code === 1 ? 'Standortzugriff verweigert – bitte in den iPad-Einstellungen (Datenschutz › Ortungsdienste) erlauben.' : 'Standort konnte nicht ermittelt werden.';
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 });
+  setTimeout(stop, 120000);
+}
+function placeVehicle(v, fix) {
+  const old = S.e.map.objects.find(o => o.veh === v.key);
+  const name = vehName(v);
+  if (tmax != null) { tmax = null; }
+  commit(e => {
+    const now = Date.now();
+    if (old) {
+      const o = e.map.objects.find(x => x.id === old.id);
+      Object.assign(o, { ll: fix.ll, sym: v.sym, text: v.text, label: v.label || o.label, acc: Math.round(fix.acc) });
+      e.log.push({ id: uid(), t: now, text: `${name}: Standort neu fixiert` });
+    } else {
+      e.map.objects.push({ id: uid(), t: now, kind: 'symbol', sym: v.sym, text: v.text, label: v.label, ll: fix.ll, size: prefs.symSize, veh: v.key, acc: Math.round(fix.acc), note: 'Standort per GPS fixiert' });
+    }
+  });
+  map.setView(fix.ll, Math.max(map.getZoom(), 18));
+  toast(`${name} ${old ? 'versetzt' : 'auf der Lagekarte platziert'} (± ${Math.round(fix.acc)} m)`);
+}
+
 function locate() {
   if (!navigator.geolocation) return toast('Standort nicht verfügbar');
   toast('Standort wird ermittelt…');
