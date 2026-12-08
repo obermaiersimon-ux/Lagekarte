@@ -29,6 +29,7 @@
     </div>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
   </header>
+  <div id="unitBar" class="unit-bar"></div>
   <ul id="einsatzList" class="cards"></ul>
   <footer class="home-foot">Daten bleiben auf diesem Gerät. Funktioniert offline; Kartenmaterial nur für bereits angesehene Bereiche.</footer>
 </section>
@@ -39,6 +40,7 @@
     <button class="icon-btn" id="backBtn" aria-label="Zurück"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
     <button class="title" id="eTitle"></button>
     <button class="sync-badge" id="syncBadge" hidden aria-label="Gemeinsam bearbeiten"></button>
+    <button class="host-tag" id="hostTag" hidden></button>
     <div class="seg" id="modeSeg">
       <button data-mode="map">Lagekarte</button>
       <button data-mode="floor">Grundriss</button>

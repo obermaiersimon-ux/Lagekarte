@@ -38,7 +38,7 @@ const loadHashes = id => { try { return JSON.parse(localStorage.getItem('lk:sync
 const saveHashes = () => { if (eid) localStorage.setItem('lk:sync:' + eid, JSON.stringify(hashes)); };
 export const configured = () => !!(prefs.sb && prefs.sb.url && prefs.sb.key);
 
-async function lib() {
+export async function lib() {
   if (window.supabase?.createClient) return window.supabase;
   await new Promise((res, rej) => {
     const s = document.createElement('script');
@@ -46,14 +46,14 @@ async function lib() {
   });
   return window.supabase;
 }
-function client(r) {
+export function client(r) {
   return window.supabase.createClient(prefs.sb.url, prefs.sb.key, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { 'x-lk-room': r } },
     realtime: { params: { eventsPerSecond: 10 } },
   });
 }
-function newRoom() {
+export function newRoom() {
   const a = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(24));
   return [...b].map(x => a[x % a.length]).join('').replace(/(.{6})(?=.)/g, '$1-');
 }

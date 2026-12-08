@@ -2,6 +2,7 @@ import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsat
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { ICON } from './icons.js';
+import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, shareDlg, setupDlg, join as syncJoin } from './sync.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
 
@@ -10,6 +11,7 @@ function showHome() {
   document.body.dataset.screen = 'home';
   syncDisconnect();
   S.e = null;
+  unitTrack(); unitRender();
   const list = listEinsaetze();
   $('#einsatzList').innerHTML = list.length ? list.map(e => `
     <li class="card" data-id="${e.id}">
@@ -40,12 +42,14 @@ $('#einsatzList').addEventListener('click', async e => {
   openEinsatz(id);
 });
 
-$('#newBtn').addEventListener('click', () => {
+$('#newBtn').addEventListener('click', async () => {
+  const mode = await beforeNew();
+  if (!mode || mode === 'join') return;
   const now = new Date();
   const body = `<form class="form" onsubmit="return false">
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
-    <div class="hint">Angelegt am ${fmtDateTime(now)}</div></form>`;
+    <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
     onOpen: api => setTimeout(() => api.body.querySelector('input').focus(), 60),
@@ -56,6 +60,7 @@ $('#newBtn').addEventListener('click', () => {
         const title = f.get('title').trim();
         const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: '' });
         openEinsatz(e.id, true);
+        if (mode === 'new') startForUnit(S.e);
       } },
     ],
   });
@@ -105,6 +110,7 @@ function openEinsatz(id, fresh = false) {
   $('#eTitle').textContent = e.title;
   setMode(e.lastMode || 'map');
   syncConnect(S.e);
+  unitTrack(); unitRender();
   if (fresh && e.ort) setTimeout(() => $('#mapCtl [data-act=search]')?.click(), 400);
 }
 
@@ -156,7 +162,8 @@ $('#menuBtn').addEventListener('click', () => {
   const sh = sheet({ title: 'Einstellungen', body: `
     <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
     <div class="list">
-      <button class="list-btn" data-a="share">Gemeinsam bearbeiten (mehrere Geräte)…</button>
+      <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
+      <button class="list-btn" data-a="share">Einzelnen Einsatz teilen (Link/Code)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
       <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
@@ -170,6 +177,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'share') shareDlg();
     if (a === 'sb') setupDlg();
     if (a === 'meta') editMeta();
+    if (a === 'unit') unitDlg();
     if (a === 'veh') vehicleDlg();
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
@@ -199,6 +207,10 @@ function help() {
     <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
     <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
+    <h4>Einheit (mehrere Tablets)</h4>
+    <ul><li>Einmalig: ⋯ › <b>Einheit</b> › Neue Einheit anlegen, dann per <b>Einladungslink</b> alle Tablets hinzufügen. Danach sind sie dauerhaft verbunden, solange die App geöffnet ist.</li>
+    <li>Startet ein Tablet einen <b>Neuen Einsatz</b>, werden alle anderen automatisch eingebucht. Läuft schon einer, bietet die App das Beitreten an.</li>
+    <li>Das startende Tablet ist <b>Host</b> (rotes Schild oben). Über das Schild: Host übergeben, Host übernehmen (z. B. wenn das Tablet ausfällt) oder den Einsatz für alle beenden.</li></ul>
     <h4>Fahrzeug abstellen</h4>
     <ul><li>Unter ⋯ › <b>Mein Fahrzeug</b> einmal festlegen, zu welchem Fahrzeug dieses Tablet gehört (Zeichen, Text, Funkrufname).</li>
     <li>Am Einsatzort am Fahrzeug den Knopf <b>Fahrzeug abstellen</b> (rechts auf der Karte) drücken, Genauigkeit abwarten, <b>Hier fixieren</b>. Das Fahrzeug steht dann fest auf der Lagekarte, auch wenn das Tablet weggetragen wird. Erneut drücken versetzt es.</li></ul>
@@ -231,9 +243,11 @@ navigator.storage?.persist?.().catch(() => {});
 showHome();
 // Beitritts-Link (#join=…)
 function checkJoinHash() {
+  if (location.hash.startsWith('#unit=')) { const h = location.hash; history.replaceState(null, '', location.pathname); joinUnit(h); return; }
   if (!location.hash.startsWith('#join=')) return;
   const h = location.hash; history.replaceState(null, '', location.pathname);
   syncJoin(h, id => openEinsatz(id));
 }
+initUnit({ open: id => openEinsatz(id), home: () => showHome() });
 checkJoinHash();
 window.addEventListener('hashchange', checkJoinHash);
