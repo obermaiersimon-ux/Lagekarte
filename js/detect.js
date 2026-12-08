@@ -21,6 +21,7 @@ export function detectRoof(rgba, inside, w, h) {
   }
   // schwach geglättete Kopie für die Kantenverfeinerung
   const F1 = F.slice(); blurFeatures(F1, w, h, 1);
+  const tex = localStd(F, w, h, 2); // Struktur (z. B. Modulraster von PV-Anlagen)
   // leichte Glättung gegen Dachziegel-Textur
   blurFeatures(F, w, h, 2);
 
@@ -70,7 +71,17 @@ export function detectRoof(rgba, inside, w, h) {
     const d = Math.hypot(C[k][1] - C[roof][1], C[k][2] - C[roof][2]);
     if ((d < 18 && core[k] > rim[k] * 1.5) || (core[k] / coreTot > 0.12 && core[k] > rim[k] * 1.2)) use[k] = 1;
   }
-  for (let i = 0; i < N; i++) B[i] = lab[i] >= 0 && use[lab[i]] ? 1 : 0;
+  // Pixel, die nur mangels besserer Gruppe einer Dachgruppe zugeordnet wurden (z. B. Schlagschatten), nicht übernehmen
+  const far = (i, c) => (F[i * 3] - c[0]) ** 2 + (F[i * 3 + 1] - c[1]) ** 2 + (F[i * 3 + 2] - c[2]) ** 2 > 32 * 32;
+  // dunkle Nebengruppen (Schatten oder schwarze PV) nur über die PV-Erkennung (Modulraster) übernehmen
+  for (let k = 0; k < K; k++) if (k !== roof && C[k][0] < 70 && !(C[roof][0] < 95 && C[roof][0] - C[k][0] < 30) && !sameHue(C[k], C[roof])) use[k] = 0;
+  for (let i = 0; i < N; i++) B[i] = lab[i] >= 0 && use[lab[i]] && !far(i, C[lab[i]]) ? 1 : 0;
+  // PV-Module (dunkel, blaustichig) gehören zum Dach, auch wenn sie eine eigene Farbgruppe bilden
+  let pv = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (inside[i] && (isPV(F, i) || (F[i * 3] < 70 && Math.abs(F[i * 3 + 1]) < 12 && F[i * 3 + 2] < 8 && F[i * 3 + 2] > -14 && tex[i] > 14))) pv[i] = 1;
+  // nur flächige Modulfelder, keine schmalen Säume an Schattenkanten
+  pv = dilate(erode(pv, w, h, 2), w, h, 2);
+  if (!isPVc(C[roof])) for (let i = 0; i < N; i++) if (pv[i]) B[i] = 1;
   const r = Math.max(2, Math.round(Math.sqrt(idx.length * 2) / 60));
   B = erode(dilate(B, w, h, r), w, h, r);        // Schließen: Lücken füllen
   const ro = Math.max(2, Math.round(r * 1.5));
@@ -109,7 +120,7 @@ export function detectRoof(rgba, inside, w, h) {
     for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !M[j] && !out[j]) { out[j] = 1; q[qt++] = j; }
   }
   for (let i = 0; i < N; i++) if (!out[i] && !M[i]) { M[i] = 1; area++; }
-  refineEdge(M, F1, inside, w, h);
+  refineEdge(M, F1, inside, w, h, pv, C.filter((c, k) => !use[k] && !isPVc(c)));
   keepLargest(M, w, h);
   area = 0; for (let i = 0; i < N; i++) area += M[i];
 
@@ -142,7 +153,29 @@ function keepLargest(M, w, h) {
 
 // Randpixel neu zuordnen: die starke Glättung lässt Mischpixel am Dachrand oft
 // in eine eigene Gruppe fallen -> Umriss wäre 1-3 px zu klein.
-function refineEdge(M, F, inside, w, h) {
+function localStd(F, w, h, r) {
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0, q = 0, n = 0;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      const v = F[(yy * w + xx) * 3]; s += v; q += v * v; n++;
+    }
+    out[y * w + x] = Math.sqrt(Math.max(0, q / n - (s / n) ** 2));
+  }
+  return out;
+}
+// gleicher Farbton (z. B. Schattenseite eines Ziegeldachs) – nur bei farbigen Dächern aussagekräftig
+function sameHue(a, b) {
+  const ca = Math.hypot(a[1], a[2]), cb = Math.hypot(b[1], b[2]);
+  if (ca < 6 || cb < 10) return false;
+  let d = Math.abs(Math.atan2(a[2], a[1]) - Math.atan2(b[2], b[1])); if (d > Math.PI) d = 2 * Math.PI - d;
+  return d < 0.6;
+}
+const isPVc = c => c[0] < 95 && c[2] < -14;
+const isPV = (F, i) => F[i * 3] < 95 && F[i * 3 + 2] < -14;
+
+function refineEdge(M, F, inside, w, h, pv, extraBg = []) {
   const N = w * h, inner = erode(M, w, h, 4), outer = dilate(M, w, h, 4);
   const mi = [0, 0, 0, 0], mo = [0, 0, 0, 0];
   for (let i = 0; i < N; i++) {
@@ -156,19 +189,23 @@ function refineEdge(M, F, inside, w, h) {
   const ci = mi.slice(0, 3).map(v => v / mi[3]);
   const bgs = [mo.slice(0, 3).map(v => v / mo[3])];
   if (mb[3] > 20) bgs.push(mb.slice(0, 3).map(v => v / mb[3]));
+  // dunkle Gruppen (Schlagschatten) als eigener Hintergrund, Mischfarben am Rand nicht
+  const minL = Math.min(ci[0], ...bgs.map(c => c[0])) - 20;
+  bgs.push(...extraBg.filter(c => c[0] < minL));
   const d2 = (i, c) => (F[i * 3] - c[0]) ** 2 + (F[i * 3 + 1] - c[1]) ** 2 + (F[i * 3 + 2] - c[2]) ** 2;
   const R = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     if (inner[i]) { R[i] = 1; continue; }
     if (!outer[i] || !inside[i]) continue;
     const dr = d2(i, ci), db = Math.min(...bgs.map(c => d2(i, c)));
-    R[i] = dr < db ? 1 : 0;
+    R[i] = dr < db || (pv && pv[i]) ? 1 : 0;
   }
   // Ausreißer glätten (Mehrheit im 3×3-Fenster), nur im Randband
   for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
     const i = y * w + x; if (inner[i] || !outer[i]) { M[i] = R[i]; continue; }
     let s = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += R[i + dy * w + dx];
-    M[i] = s >= 5 ? 1 : 0;
+    // dunkle Pixel (verschattete Dachseiten) nicht wegnehmen, nur helle/farbige Fremdkörper wie Autos
+    M[i] = s >= 5 || (M[i] && F[i * 3] < 75) ? 1 : 0;
   }
 }
 

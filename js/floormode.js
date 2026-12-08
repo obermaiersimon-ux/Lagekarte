@@ -480,7 +480,10 @@ export function strokeToWalls(pts, existing, scale = V.s, opt = {}) {
         if (Math.abs(A.d[0] * B.d[1] - A.d[1] * B.d[0]) < 1e-6 && A.d[0] * B.d[0] + A.d[1] * B.d[1] > 0) {
           // tatsächlicher Versatz zwischen den beiden parallelen Kanten
           const off = Math.abs((B.p[0] - A.p[0]) * -A.d[1] + (B.p[1] - A.p[1]) * A.d[0]);
-          if (off < minLen) { minLen = off; pick = i; }
+          // an einer Gebäudeecke ausgesparte kleine Fläche (beide Schenkel kurz, z. B. verschattete Dachecke)
+          const notch = off < opt.jog * 1.6 && lines[i].L < opt.jog * 1.6 && Math.min(A.L, B.L) < opt.jog * 1.6;
+          const eff = notch ? off / 1.6 : off;
+          if (eff < minLen) { minLen = eff; pick = i; }
         }
       }
       if (pick < 0) {
