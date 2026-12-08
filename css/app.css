@@ -473,3 +473,7 @@ body[data-mode=present] .map-cap { display: block; }
 .plan-hint { display: flex; align-items: center; gap: 8px; border: 0; background: #fff; border-radius: 20px; padding: 6px 14px 6px 6px; box-shadow: var(--shadow); font-size: 14px; }
 .plan-hint .fwp { width: auto; padding: 0 5px; }
 .plan-viewer header .btn { color: #1b1d21; }
+.pv-tabs { display: flex; gap: 6px; padding: 6px 12px; background: #1b1d21; overflow-x: auto; }
+.pv-tabs button { border: 0; border-radius: 14px; padding: 6px 12px; background: rgba(255,255,255,.12); color: #fff; font-weight: 600; white-space: nowrap; }
+.pv-tabs button.on { background: #fff; color: #1b1d21; }
+.pv-busy[hidden] { display: none; }

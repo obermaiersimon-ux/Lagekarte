@@ -90,6 +90,39 @@ export async function renderPage(p, n, maxPx) {
   return cv;
 }
 
+// ---------------------------------------------------------------- Inhalte aus dem PDF lesen (DIN 14095)
+const PAGE_KINDS = [[/objektinformation|allgemeine gebäudedaten/i, 'Objektinformation'], [/planersteller|tragende bauteile/i, 'Objektinformation 2'],
+  [/übersichtsplan/i, 'Übersichtsplan'], [/geschossplan/i, 'Geschossplan'], [/wasserplan/i, 'Wasserplan'],
+  [/umgebungsplan/i, 'Umgebungsplan'], [/sonderplan|detailplan/i, 'Sonderplan']];
+const FLOOR_RX = /(kellergeschoss|untergeschoss|erdgeschoss|obergeschoss|dachgeschoss|\b[0-9]\.\s?OG\b|\bEG\b|\bKG\b|\bUG\b|\bDG\b)/i;
+async function extractMeta(p) {
+  const out = { titles: [], fields: {} };
+  if (p.kind !== 'pdf') return out;
+  const doc = await openDoc(p);
+  for (let n = 1; n <= doc.numPages; n++) {
+    const items = (await (await doc.getPage(n)).getTextContent()).items.filter(i => i.str.trim()).map(i => ({ x: i.transform[4], y: i.transform[5], s: i.str.trim() }));
+    const text = items.map(i => i.s).join(' ');
+    let title = (PAGE_KINDS.find(([rx]) => rx.test(text)) || [null, 'Seite ' + n])[1];
+    if (title === 'Geschossplan') { const f = text.match(FLOOR_RX); if (f) title = 'Geschossplan ' + f[1]; }
+    out.titles.push(title);
+    // Felder der Objektinformation: Wert steht rechts neben der Beschriftung in derselben Zeile
+    const val = rx => {
+      const l = items.find(i => rx.test(i.s)); if (!l) return '';
+      const row = items.filter(i => i !== l && Math.abs(i.y - l.y) <= 3 && i.x > l.x + 30).sort((a, b) => a.x - b.x);
+      return row.map(i => i.s).join(' ').replace(/\s+/g, ' ').trim();
+    };
+    const f = out.fields;
+    f.nr ||= val(/^Gebäude-?Nr/i); f.name ||= val(/^Bezeichnung/i); f.str ||= val(/^Straße/i); f.ort ||= val(/^Postleitzahl/i);
+    f.bma ||= val(/^Brandmeldeanlage-?Nr/i); f.bmz ||= val(/^Lage Brandmeldezentrale/i); f.nutzung ||= val(/^Nutzung/i) || (l => l ? items.filter(i => i.y < l.y - 4 && i.y > l.y - 20).map(i => i.s).join(' ') : '')(items.find(i => /^Nutzung:?$/i.test(i.s)));
+    f.fsd ||= val(/schlüsseldepot|^FSD/i); f.gefahr ||= val(/^Gefahrenstoffe|^Gefahrstoffe/i);
+    if (!f.kontakt) {
+      const h = items.find(i => /^Ansprechpartner$/i.test(i.s));
+      if (h) f.kontakt = items.filter(i => i.y < h.y - 4 && i.y > h.y - 24).sort((a, b) => a.x - b.x).map(i => i.s).join(' · ');
+    }
+  }
+  return out;
+}
+
 async function addFiles(files) {
   let n = 0;
   for (const f of files) {
@@ -99,13 +132,29 @@ async function addFiles(files) {
       const p = { id: uid(), t: Date.now(), name: f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '), kind, file: f, fname: f.name, size: f.size, info: {} };
       p.pages = kind === 'pdf' ? (await openDoc(p)).numPages : 1;
       p.thumb = (await renderPage(p, 1, 360)).toDataURL('image/jpeg', 0.75);
+      // Objektdaten und Seitentitel aus dem PDF übernehmen (Formular nach DIN 14095)
+      try {
+        const m = await extractMeta(p), f = m.fields;
+        p.titles = m.titles;
+        const ov = m.titles.findIndex(t => t === 'Übersichtsplan'); if (ov >= 0) { p.overview = ov + 1; p.thumb = (await renderPage(p, ov + 1, 360)).toDataURL('image/jpeg', 0.75); }
+        if (f.name) p.name = f.name + (f.nr ? ` (${f.nr})` : '');
+        if (f.str) p.adresse = [f.str, f.ort].filter(Boolean).join(', ');
+        p.info = { bma: [f.bma, f.bmz && 'BMZ: ' + f.bmz].filter(Boolean).join(' · '), fsd: f.fsd || '', zufahrt: '', kontakt: f.kontakt || '',
+          notiz: [f.nutzung, f.gefahr && 'Gefahrstoffe: ' + f.gefahr].filter(Boolean).join(' · ') };
+        if (p.adresse && navigator.onLine !== false) p.ll = await geocode(p.adresse).catch(() => null);
+      } catch {}
       // Gespeichert wird eine Kopie als Blob (iPad: File-Objekte aus der Dateien-App sind sonst später ggf. nicht mehr lesbar)
       p.file = new Blob([await f.arrayBuffer()], { type: kind === 'pdf' ? 'application/pdf' : f.type });
       docs.delete(p.id);
       await savePlan(p); n++;
     } catch (err) { toast(`${f.name} konnte nicht gelesen werden`, 4000); }
   }
-  if (n) toast(`${n} Plan${n === 1 ? '' : 'e'} hinzugefügt – bitte Adresse ergänzen`, 3500);
+  if (n) toast(`${n} Plan${n === 1 ? '' : 'e'} hinzugefügt – Objektdaten bitte kurz prüfen`, 3500);
+}
+
+async function geocode(q) {
+  const r = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=de&accept-language=de&q=${encodeURIComponent(q)}`)).json();
+  return r.length ? [+(+r[0].lat).toFixed(6), +(+r[0].lon).toFixed(6)] : null;
 }
 
 // ---------------------------------------------------------------- Bibliothek
@@ -225,8 +274,9 @@ export async function openViewer(id, pageNo = 1) {
   const facts = [['BMA', i.bma], ['FSD', i.fsd], ['Zufahrt', i.zufahrt], ['Kontakt', i.kontakt], ['Hinweis', i.notiz]].filter(x => x[1]);
   v.innerHTML = `<header><button class="icon-btn" data-a="close" aria-label="Schließen">✕</button>
       <div class="pv-title"><b>${esc(p.name)}</b><span>${esc(p.adresse || '')}</span></div>
-      <div class="pv-pages"><button class="btn small" data-a="prev">◀</button><span data-pg></span><button class="btn small" data-a="next">▶</button></div>
-      ${S.e ? '<button class="btn small" data-a="overlay">Auf Lagekarte legen</button>' : ''}</header>
+      <div class="pv-pages"><button class="btn small" data-a="prev">◀</button><span></span><button class="btn small" data-a="next">▶</button></div>
+      ${S.e ? `<button class="btn small" data-a="overlay">${p.overview ? 'Übersichtsplan auf Lagekarte' : 'Auf Lagekarte legen'}</button>` : ''}</header>
+    ${p.titles?.length > 1 ? `<div class="pv-tabs">${p.titles.map((t, k) => `<button data-pg="${k + 1}">${esc(t)}</button>`).join('')}</div>` : ''}
     ${facts.length ? `<div class="pv-facts">${facts.map(([k, val]) => `<span><b>${k}:</b> ${esc(val)}</span>`).join('')}</div>` : ''}
     <div class="pv-stage"><canvas></canvas><div class="pv-busy">Plan wird geladen…</div></div>`;
   document.body.append(v);
@@ -239,7 +289,8 @@ export async function openViewer(id, pageNo = 1) {
     T = { s: fitS, x: (r.width - w * fitS) / 2, y: (r.height - h * fitS) / 2 }; apply();
   };
   const show = async () => {
-    v.querySelector('[data-pg]').textContent = `Seite ${page} / ${p.pages}`;
+    v.querySelector('.pv-pages span').textContent = `Seite ${page} / ${p.pages}`;
+    v.querySelectorAll('.pv-tabs [data-pg]').forEach(b => b.classList.toggle('on', +b.dataset.pg === page));
     busy.hidden = false;
     try {
       const c = await renderPage(p, page, 3000);
@@ -261,13 +312,14 @@ export async function openViewer(id, pageNo = 1) {
   stage.addEventListener('pointerup', () => { const n = Date.now(); if (n - lastTap < 320) fit(); lastTap = n; });
   v.addEventListener('click', async e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
+    const pg = e.target.closest('.pv-tabs [data-pg]')?.dataset.pg; if (pg) { page = +pg; show(); return; }
     if (a === 'close') v.remove();
     if (a === 'prev' && page > 1) { page--; show(); }
     if (a === 'next' && page < p.pages) { page++; show(); }
     if (a === 'overlay') {
       toast('Plan wird auf die Karte gelegt…');
-      const c = await renderPage(p, page, 2000);
-      window.dispatchEvent(new CustomEvent('lk:overlay', { detail: { src: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height, name: `${p.name} (S. ${page})`, at: p.ll } }));
+      const pgo = p.overview || page, c = await renderPage(p, pgo, 2000);
+      window.dispatchEvent(new CustomEvent('lk:overlay', { detail: { src: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height, name: `${p.name} (S. ${pgo})`, at: p.ll } }));
       v.remove();
     }
   });
