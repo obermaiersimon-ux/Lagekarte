@@ -210,6 +210,7 @@ $('#menuBtn').addEventListener('click', () => {
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
       <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
       <button class="list-btn" data-a="help">Kurzanleitung</button>
+      <button class="list-btn" data-a="upd">App aktualisieren (Version ${APP_VERSION})</button>
     </div>` });
   sh.body.addEventListener('change', e => { if (e.target.name === 'penOnly') { prefs.penOnly = e.target.checked; savePrefs(); } });
   sh.body.addEventListener('click', e => {
@@ -222,6 +223,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'veh') vehicleDlg();
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
+    if (a === 'upd') hardUpdate();
   });
 });
 
@@ -291,10 +293,35 @@ window.addEventListener('resize', () => { resizeMap(); if (document.body.dataset
 document.addEventListener('gesturestart', e => e.preventDefault());
 window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
-// Service Worker
+// Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
+// neue Version übernimmt sofort und die Seite lädt einmal neu
+export const APP_VERSION = '23';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    if (S.e) persist();
+    location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    setInterval(check, 30 * 60e3);
+  }).catch(() => {});
 }
+async function hardUpdate() {
+  if (S.e) persist();
+  toast('App wird neu geladen…');
+  try {
+    for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
+    for (const k of await caches.keys()) if (!k.startsWith('lk-tiles')) await caches.delete(k);
+  } catch {}
+  location.reload();
+}
+$('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <a href="#" id="hardUpdate">App aktualisieren</a>`);
+$('#hardUpdate').addEventListener('click', e => { e.preventDefault(); hardUpdate(); });
 // Persistenten Speicher anfragen (Safari löscht sonst ggf. nach längerer Nichtnutzung)
 navigator.storage?.persist?.().catch(() => {});
 
