@@ -2,6 +2,7 @@ import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsat
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { ICON } from './icons.js';
+import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
@@ -241,6 +242,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 navigator.storage?.persist?.().catch(() => {});
 
 showHome();
+// Schnittstelle für spätere Module (z. B. Atemschutzüberwachung, Messprotokoll): Räume als Variablen
+window.Lagekarte = {
+  rooms: () => (S.e ? listRooms(S.e, roomArea) : []),
+  resolve: text => (S.e ? resolveRoomVars(text, S.e, roomArea) : text),
+};
 // Beitritts-Link (#join=…)
 function checkJoinHash() {
   if (location.hash.startsWith('#unit=')) { const h = location.hash; history.replaceState(null, '', location.pathname); joinUnit(h); return; }

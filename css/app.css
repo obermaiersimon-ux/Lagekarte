@@ -272,3 +272,15 @@ body[data-mode=present] .pres-cap { display: block; position: absolute; left: 10
 .role-chip { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; background: #e5e7eb; color: #374151; }
 .role-chip.guest { background: #dbeafe; color: #1e40af; }
 .warn { color: #b45309; }
+
+/* Nordpfeil + Räume */
+.compass { position: absolute; right: calc(var(--sar) + 10px); top: 10px; z-index: 800; border: 0; background: transparent; padding: 0; width: 68px; height: 74px; }
+body[data-mode=present] .compass { top: 6px; right: 6px; }
+.compass-prev { display: flex; justify-content: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.room-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.room-table th, .room-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+.room-table .num { text-align: right; }
+.room-table tbody tr { cursor: pointer; }
+.name-chip { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 6px 12px; font-size: 14px; font-weight: 600; min-height: 34px; }
+.name-chip:active { background: #f3f4f6; }

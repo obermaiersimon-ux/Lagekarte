@@ -4,6 +4,7 @@ import { symbolSVG, symbolInner, symbolById } from './symbols.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { openPalette, wireRadios } from './mapmode.js';
+import { outerWallIds, roomArea, nextRoomNr, listRooms, roomLabel } from './rooms.js';
 import {
   $, $$, uid, esc, rdp, segDist, segProj, pathLen, dist, clamp, sheet, promptDlg, confirmDlg, toast,
   shareOrDownload, loadImage, svgDataUrl, safeName, fmtDateTime,
@@ -18,7 +19,8 @@ const TOOLS = [
   { id: 'door', icon: 'door', label: 'Tür' },
   { id: 'window', icon: 'window', label: 'Fenster' },
   { id: 'stairs', icon: 'stairs', label: 'Treppe' },
-  { id: 'text', icon: 'text', label: 'Raum/Text' },
+  { id: 'room', icon: 'room', label: 'Raum' },
+  { id: 'text', icon: 'text', label: 'Text' },
   { id: 'symbol', icon: 'symbol', label: 'Zeichen' },
   { id: 'eraser', icon: 'eraser', label: 'Radierer' },
 ];
@@ -51,6 +53,7 @@ function init() {
     + `<div class="tool-sep"></div>
       <button class="tool act" data-act="convert" title="Skizze in Grundriss umwandeln">${ICON.magic}<span>Umwandeln</span></button>
       <button class="tool act" data-act="dims" title="Maße ein/aus">${ICON.ruler}<span>Maße</span></button>
+      <button class="tool act" data-act="rooms" title="Raumliste">${ICON.list}<span>Räume</span></button>
       <button class="tool act" data-act="ghost" title="Geschoss darunter einblenden">${ICON.ghost}<span>Darunter</span></button>
       <button class="tool act" data-act="fit" title="Alles zeigen">${ICON.fit}<span>Einpassen</span></button>`;
   tb.addEventListener('click', e => {
@@ -62,7 +65,9 @@ function init() {
     if (a === 'dims') { prefs.dims = !prefs.dims; savePrefs(); render(); }
     if (a === 'ghost') { prefs.ghost = !prefs.ghost; savePrefs(); render(); }
     if (a === 'fit') { fit(); render(); }
+    if (a === 'rooms') roomListDlg();
   });
+  $('#floorCompass').addEventListener('click', () => { if (!presenting()) compassDlg(); });
   $('#floorTabs').addEventListener('click', e => {
     const t = e.target.closest('[data-floor]');
     if (t) {
@@ -86,7 +91,8 @@ function setTool(t) {
     door: 'Auf eine Wand tippen, um eine Tür zu setzen',
     window: 'Auf eine Wand tippen, um ein Fenster zu setzen',
     stairs: 'Tippen, um eine Treppe zu setzen',
-    text: 'Tippen, um Raumname/Text zu setzen',
+    room: 'In einen Raum tippen, um ihn zu nummerieren und zu benennen',
+    text: 'Tippen, um einen Text zu setzen',
     symbol: placingSym ? `<span class="chip-sym">${symbolSVG(placingSym)}</span> ${esc(symbolById(placingSym).name)}: tippen zum Setzen` : '',
     eraser: 'Über Elemente wischen, um sie zu löschen',
   }[t];
@@ -143,6 +149,7 @@ export function render() {
     </g>
     <g id="fPreview"></g>`;
   renderTabs();
+  renderCompass();
   $$('#floorTools [data-act=dims]').forEach(b => b.classList.toggle('on', prefs.dims));
   $$('#floorTools [data-act=ghost]').forEach(b => b.classList.toggle('on', prefs.ghost));
   $('#floorTools [data-act=convert]').classList.toggle('pulse', fl.sketch.length > 0);
@@ -215,7 +222,7 @@ function openingSVG(w, inf, o, isSel) {
     <path d="M${P(leaf)} A${f3(r)} ${f3(r)} 0 0 ${sweep} ${P(E)}" fill="none" stroke="${col}" stroke-width="0.025"/>`;
 }
 
-function itemSVG(it, isSel) {
+function itemSVG(it, isSel, fl) {
   const selC = isSel ? 'stroke="#e30613" stroke-width="0.06"' : '';
   if (it.type === 'symbol') {
     const s = it.size || 1.2;
@@ -225,6 +232,13 @@ function itemSVG(it, isSel) {
   }
   if (it.type === 'text') {
     return `<text x="${it.x}" y="${it.y}" font-size="${it.size || 0.45}" text-anchor="middle" dominant-baseline="central" class="halo" font-weight="${it.bold === false ? 400 : 700}" fill="${isSel ? '#e30613' : '#1b1d21'}">${esc(it.text)}</text>`;
+  }
+  if (it.type === 'room') {
+    const fs = it.size || 0.45, a = fl && prefs.dims ? roomArea(fl, it) : null, col = isSel ? '#e30613' : '#1b1d21';
+    const lines = [it.name ? [it.name, fs, 700] : null, [it.nr, fs * (it.name ? 0.72 : 1), it.name ? 600 : 700], a ? [a.toFixed(1).replace('.', ',') + ' m²', fs * 0.62, 400] : null].filter(Boolean);
+    const lh = lines.map(l => l[1] * 1.2), tot = lh.reduce((s, v) => s + v, 0);
+    let y = it.y - tot / 2;
+    return `<g>${lines.map((l, i) => { const yy = y + lh[i] / 2; y += lh[i]; return `<text x="${it.x}" y="${f3(yy)}" font-size="${f3(l[1])}" text-anchor="middle" dominant-baseline="central" class="halo" font-weight="${l[2]}" fill="${i === 0 || l[2] > 600 ? col : '#4b5563'}">${esc(l[0])}</text>`; }).join('')}</g>`;
   }
   if (it.type === 'stairs') {
     const w = it.w || 1.2, l = it.l || 3, n = Math.max(2, Math.round(l / 0.28));
@@ -261,7 +275,7 @@ function dimsSVG(fl) {
 function floorSVG(fl, { dims = false, sel } = {}) {
   const sk = fl.sketch.map(s => `<polyline points="${s.pts.map(p => p.map(f3).join(',')).join(' ')}" fill="none" stroke="#7d8894" stroke-width="${Math.max(0.05, 2.2 / V.s)}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
   const items = fl.items.filter(i => i.type === 'stairs').map(i => itemSVG(i, sel?.id === i.id)).join('');
-  const items2 = fl.items.filter(i => i.type !== 'stairs').map(i => itemSVG(i, sel?.id === i.id)).join('');
+  const items2 = fl.items.filter(i => i.type !== 'stairs').map(i => itemSVG(i, sel?.id === i.id, fl)).join('');
   return `${sk}${items}${wallsSVG(fl, { sel })}${dims ? dimsSVG(fl) : ''}${items2}`;
 }
 
@@ -270,6 +284,7 @@ function hitTest(w) {
   const fl = F(), tol = Math.max(0.25, 14 / V.s);
   for (const it of [...fl.items].reverse()) {
     if (it.type === 'symbol') { const s = (it.size || 1.2) / 2 + 0.1; if (Math.abs(w[0] - it.x) < s && Math.abs(w[1] - it.y) < s) return { type: 'item', id: it.id, it }; }
+    if (it.type === 'room') { const fs = it.size || 0.45, hw = Math.max(String(it.name || '').length, String(it.nr || '').length, 4) * fs * 0.32 + 0.2; if (Math.abs(w[0] - it.x) < hw && Math.abs(w[1] - it.y) < fs * 1.4) return { type: 'item', id: it.id, it }; }
     if (it.type === 'text') { const fs = it.size || 0.45, hw = String(it.text).length * fs * 0.32 + 0.15; if (Math.abs(w[0] - it.x) < hw && Math.abs(w[1] - it.y) < fs * 0.7) return { type: 'item', id: it.id, it }; }
   }
   for (const o of fl.openings) {
@@ -385,7 +400,8 @@ function bindGestures() {
       if (!isTap) return;
       if (tool === 'door' || tool === 'window') return addOpening(w, tool);
       if (tool === 'stairs') return commit(() => F().items.push({ id: uid(), type: 'stairs', x: snapG(w[0]), y: snapG(w[1]), w: 1.2, l: 3, rot: 0 }));
-      if (tool === 'text') return promptDlg('Raumname / Text', '', 'z. B. Küche, Whg. Müller, Treppenraum').then(t => { if (t) commit(() => F().items.push({ id: uid(), type: 'text', x: w[0], y: w[1], text: t, size: 0.45 })); });
+      if (tool === 'room') return roomDlg(null, w);
+      if (tool === 'text') return promptDlg('Text', '', 'z. B. Whg. Müller, Gasabsperrung').then(t => { if (t) commit(() => F().items.push({ id: uid(), type: 'text', x: w[0], y: w[1], text: t, size: 0.45 })); });
       if (tool === 'symbol' && placingSym) return commit(() => F().items.push({ id: uid(), type: 'symbol', sym: placingSym, x: w[0], y: w[1], size: 1.2, label: '' }));
     },
   });
@@ -701,10 +717,11 @@ export function cleanupWalls(fl) {
 
 // ---------------------------------------------------------------- Umriss aus Karte
 export function outlineTarget() { return S.e.floors.find(f => f.name === 'EG') || F(); }
-export function importOutline(walls, replace) {
+export function importOutline(walls, replace, north = null) {
   const fl = outlineTarget();
   floorId = fl.id;
-  commit(() => {
+  commit(e => {
+    if (north != null && (replace || e.north == null)) e.north = Math.round(north);
     if (replace) { fl.walls = []; fl.openings = []; }
     fl.walls.push(...walls); cleanupWalls(fl);
   });
@@ -776,6 +793,7 @@ function editHit(hit) {
   }
   if (hit.type === 'item') {
     const it = fl.items.find(i => i.id === hit.id); if (!it) return;
+    if (it.type === 'room') return roomDlg(it);
     const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
     if (it.type === 'text') body.innerHTML = `<label>Text<input class="input" name="text" value="${esc(it.text)}"></label>
       <label>Schriftgröße<div class="seg-row">${[[0.3, 'Klein'], [0.45, 'Mittel'], [0.7, 'Groß']].map(([v, n]) => `<label class="seg-btn ${v === it.size ? 'on' : ''}"><input type="radio" name="size" value="${v}" ${v === it.size ? 'checked' : ''}>${n}</label>`).join('')}</div></label>`;
@@ -834,7 +852,8 @@ function addFloorDlg() {
     <label>Lage<div class="seg-row"><label class="seg-btn on"><input type="radio" name="dir" value="1" checked>Über ${esc(cur.name)}</label><label class="seg-btn"><input type="radio" name="dir" value="-1">Unter ${esc(cur.name)}</label></div></label>
     <label>Name<input class="input" name="name" value="${esc(suggestName(cur.name, 1))}"></label>
     <label>Inhalt<div class="radio-list">
-      <label><input type="radio" name="copy" value="struct" checked> Grundriss von ${esc(cur.name)} übernehmen <small>(Wände, Türen, Fenster, Treppen)</small></label>
+      <label><input type="radio" name="copy" value="outer" checked> Außenwände und Treppen von ${esc(cur.name)} <small>(Standard)</small></label>
+      <label><input type="radio" name="copy" value="struct"> Ganzer Grundriss <small>(alle Wände, Türen, Fenster, Treppen)</small></label>
       <label><input type="radio" name="copy" value="all"> Alles übernehmen <small>(inkl. Zeichen und Texte)</small></label>
       <label><input type="radio" name="copy" value="none"> Leeres Geschoss</label>
     </div></label>`;
@@ -850,8 +869,9 @@ function addFloorDlg() {
         if (mode !== 'none') {
           const src = JSON.parse(JSON.stringify(cur));
           const idMap = {};
-          nf.walls = src.walls.map(w => { const id = uid(); idMap[w.id] = id; return { ...w, id }; });
-          nf.openings = src.openings.map(o => ({ ...o, id: uid(), wall: idMap[o.wall] }));
+          const outer = mode === 'outer' ? outerWallIds(cur) : null;
+          nf.walls = src.walls.filter(w => !outer || outer.has(w.id)).map(w => { const id = uid(); idMap[w.id] = id; return { ...w, id }; });
+          nf.openings = mode === 'outer' ? [] : src.openings.filter(o => idMap[o.wall]).map(o => ({ ...o, id: uid(), wall: idMap[o.wall] }));
           nf.items = src.items.filter(i => mode === 'all' || i.type === 'stairs').map(i => ({ ...i, id: uid() }));
         }
         commit(e => {
@@ -933,6 +953,7 @@ async function exportFloors(floors) {
     <text x="22" y="54" font-size="14" fill="#555">${esc([S.e.stichwort, S.e.ort].filter(Boolean).join(' · '))}</text>
     <text x="${W - 18}" y="32" font-size="14" text-anchor="end" fill="#555">Stand ${esc(fmtDateTime(Date.now()))}</text>
     <text x="${W - 18}" y="54" font-size="12" text-anchor="end" fill="#888">Raster 1 m · Skizze, nicht maßstabsgetreu</text>
+    ${compassSVG(W - 60, HEAD + 40, 30)}
     ${body}</svg>`;
   const img = await loadImage(svgDataUrl(svg));
   const SC = Math.min(2, 8000 / Math.max(W, H));
@@ -940,4 +961,82 @@ async function exportFloors(floors) {
   const ctx = cv.getContext('2d'); ctx.scale(SC, SC); ctx.drawImage(img, 0, 0, W, H);
   const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
   await shareOrDownload(blob, `${safeName(S.e.title)}_Grundriss${floors.length === 1 ? '_' + safeName(floors[0].name) : ''}.png`);
+}
+
+// ---------------------------------------------------------------- Nordpfeil
+// S.e.north: Richtung Norden im Plan, Grad im Uhrzeigersinn ab „oben“ (aus dem Luftbild übernommen oder von Hand gesetzt)
+export function compassSVG(cx, cy, r, deg = S.e?.north || 0) {
+  return `<g transform="translate(${cx} ${cy}) rotate(${deg})">
+    <circle r="${r}" fill="rgba(255,255,255,.92)" stroke="#1b1d21" stroke-width="${r * 0.05}"/>
+    <path d="M0 ${-r * 0.82} L${r * 0.26} 0 L${-r * 0.26} 0Z" fill="#e30613"/>
+    <path d="M0 ${r * 0.82} L${r * 0.26} 0 L${-r * 0.26} 0Z" fill="#fff" stroke="#1b1d21" stroke-width="${r * 0.04}"/>
+    <text y="${-r * 0.98}" font-size="${r * 0.42}" font-weight="700" text-anchor="middle" dominant-baseline="auto" fill="#1b1d21" class="halo" transform="rotate(${-deg} 0 ${-r * 1.12})">N</text></g>`;
+}
+function renderCompass() {
+  const c = $('#floorCompass'); if (!c) return;
+  c.innerHTML = `<svg viewBox="-34 -40 68 74" width="68" height="74">${compassSVG(0, 0, 26)}</svg>`;
+  c.title = `Norden: ${S.e.north || 0}°`;
+}
+function compassDlg() {
+  const cur = S.e.north || 0;
+  const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
+  body.innerHTML = `<div class="compass-prev"><svg viewBox="-40 -46 80 86" width="120" height="129">${compassSVG(0, 0, 30, cur)}</svg></div>
+    <label>Richtung Norden: <b data-v>${cur}°</b><input type="range" name="deg" min="0" max="359" step="1" value="${cur}"></label>
+    <div class="row"><button type="button" class="btn" data-d="-15">−15°</button><button type="button" class="btn" data-d="-1">−1°</button><button type="button" class="btn" data-d="1">+1°</button><button type="button" class="btn" data-d="15">+15°</button><button type="button" class="btn" data-set="0">Norden oben</button></div>
+    <div class="hint">Wird beim Übernehmen eines Gebäudes aus dem Luftbild automatisch gesetzt. Gilt für alle Geschosse.</div>`;
+  const inp = body.querySelector('[name=deg]');
+  const upd = v => { v = ((Math.round(v) % 360) + 360) % 360; inp.value = v; body.querySelector('[data-v]').textContent = v + '°'; body.querySelector('.compass-prev svg').innerHTML = compassSVG(0, 0, 30, v); };
+  inp.addEventListener('input', () => upd(+inp.value));
+  body.addEventListener('click', e => { const b = e.target.closest('[data-d],[data-set]'); if (!b) return; upd(b.dataset.set != null ? +b.dataset.set : +inp.value + +b.dataset.d); });
+  sheet({ title: 'Nordpfeil', body, buttons: [{ label: 'Abbrechen' }, { label: 'Übernehmen', cls: 'primary', onClick: () => commit(e => { e.north = +inp.value; }) }] });
+}
+
+// ---------------------------------------------------------------- Räume
+const ROOM_NAMES = ['Flur', 'Treppenraum', 'Wohnen', 'Küche', 'Schlafen', 'Kind', 'Bad', 'WC', 'Abstellraum', 'Büro', 'Keller', 'Heizung', 'Technik', 'Garage', 'Lager'];
+function roomDlg(it, w) {
+  const fl = F();
+  const nr = it ? it.nr : nextRoomNr(S.e, fl);
+  const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
+  const a = it ? roomArea(fl, it) : (w ? roomArea(fl, { x: w[0], y: w[1] }) : null);
+  body.innerHTML = `<div class="row"><label style="flex:0 0 120px">Nummer<input class="input" name="nr" value="${esc(nr)}" autocomplete="off"></label>
+      <label style="flex:1">Name<input class="input" name="name" value="${esc(it?.name || '')}" placeholder="optional, z. B. Küche" autocomplete="off"></label></div>
+    <div class="chips">${ROOM_NAMES.map(n => `<button type="button" class="name-chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+    <div class="hint">${a ? `Fläche ca. ${a.toFixed(1).replace('.', ',')} m² · ` : ''}Geschoss ${esc(fl.name)} · Nummer und Name stehen später als Variable zur Verfügung, z. B. <code>{raum:${esc(nr)}}</code>.</div>`;
+  body.addEventListener('click', e => { const c = e.target.closest('[data-n]'); if (c) body.querySelector('[name=name]').value = c.dataset.n; });
+  const save = () => {
+    const f = new FormData(body), n = String(f.get('nr')).trim() || nr, name = String(f.get('name')).trim();
+    if (fl.items.some(x => x.type === 'room' && x.nr === n && x.id !== it?.id)) { toast(`Nummer ${n} gibt es in ${fl.name} schon`); return false; }
+    commit(() => {
+      if (it) { const x = F().items.find(y => y.id === it.id); if (x) { x.nr = n; x.name = name; } }
+      else F().items.push({ id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: n, name, size: 0.45 });
+    });
+  };
+  sheet({ title: it ? `Raum ${it.nr}` : 'Neuer Raum', body, onOpen: api => setTimeout(() => api.body.querySelector('[name=name]').focus(), 60), buttons: [
+    ...(it ? [{ label: 'Löschen', cls: 'danger', onClick: () => commit(() => { const f = F(); f.items = f.items.filter(x => x.id !== it.id); }) }] : [{ label: 'Abbrechen' }]),
+    { label: it ? 'Fertig' : 'Anlegen', cls: 'primary', onClick: save },
+  ] });
+}
+function roomListDlg() {
+  const rooms = listRooms(S.e, roomArea);
+  const rows = rooms.map(r => `<tr data-id="${r.id}" data-floor="${r.floorId}"><td>${esc(r.floor)}</td><td><b>${esc(r.nr)}</b></td><td>${esc(r.name)}</td><td class="num">${r.area ? r.area.toFixed(1).replace('.', ',') + ' m²' : '–'}</td></tr>`).join('');
+  const body = `${rooms.length ? `<table class="room-table"><thead><tr><th>Geschoss</th><th>Nr.</th><th>Name</th><th class="num">Fläche</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<div class="hint">Noch keine Räume. Mit dem Werkzeug <b>Raum</b> in einen Raum tippen.</div>'}
+    <div class="hint">Die Raumliste ist Teil des Einsatzes (auch per Sync auf allen Tablets) und kann von späteren Funktionen wie Atemschutzüberwachung oder Messprotokoll genutzt werden.</div>
+    <div class="row"><button class="btn" data-a="csv" ${rooms.length ? '' : 'disabled'}>Als Tabelle (CSV) teilen</button><button class="btn" data-a="json" ${rooms.length ? '' : 'disabled'}>Als Daten (JSON) teilen</button></div>`;
+  const sh = sheet({ title: `Räume (${rooms.length})`, body, wide: true });
+  sh.body.addEventListener('click', async e => {
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) { sh.close(); floorId = tr.dataset.floor; fit(); render(); const it = F().items.find(x => x.id === tr.dataset.id); if (it) roomDlg(it); return; }
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    const name = `${safeName(S.e.title)}_Raeume`;
+    if (a === 'csv') {
+      const esc2 = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = '\ufeff' + ['Geschoss;Nr;Name;Fläche m²;ID', ...rooms.map(r => [r.floor, r.nr, r.name, r.area ? r.area.toFixed(1).replace('.', ',') : '', r.id].map(esc2).join(';'))].join('\r\n');
+      await shareOrDownload(new Blob([csv], { type: 'text/csv' }), name + '.csv');
+    }
+    if (a === 'json') {
+      const data = { einsatz: S.e.title, stand: new Date().toISOString(), raeume: rooms.map(({ x, y, ...r }) => ({ ...r, area: r.area ? +r.area.toFixed(1) : null })) };
+      await shareOrDownload(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name + '.json');
+    }
+  });
 }

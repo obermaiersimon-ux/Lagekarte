@@ -283,7 +283,7 @@ function takeBuilding(pts, auto = false) {
   const outline = pts.map(p => llArr(map.containerPointToLatLng(L.point(p[0], p[1]))));
   const finish = replace => {
     addObj({ kind: 'area', pts: rdp(outline.map(x => x), 0.000001), color: '#111111', label: 'Gebäude' });
-    importOutline(walls, replace);
+    importOutline(walls, replace, ((-ang * 180 / Math.PI) % 360 + 360) % 360);
     setTool('select');
     window.dispatchEvent(new CustomEvent('lk:mode', { detail: 'floor' }));
     toast(`${walls.length} Außenwände übernommen${Math.abs(ang) > 0.02 ? ' (Plan gerade ausgerichtet)' : ''}`, 3500);
