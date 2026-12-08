@@ -258,9 +258,17 @@ body[data-mode=present] .pres-cap { display: block; position: absolute; left: 10
 .unit-active { display: flex; flex-direction: column; gap: 2px; background: #fff4d6; border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
 .unit-active b { font-size: 17px; } .unit-active span { color: #555; font-size: 14px; }
 .dev-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.dev-row small { color: #777; } .dev-row small:last-child { margin-left: auto; }
+.dev-row small { color: #777; }
 .host-chip { background: var(--red); color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 12px; font-weight: 700; }
 .host-tag { border: 0; background: var(--dark2); color: #fff; border-radius: 14px; padding: 6px 10px; font-weight: 700; font-size: 13px; min-height: 32px; margin-left: 4px; }
 .host-tag.me { background: var(--red); }
 .host-tag[hidden] { display: none; }
 .row.wrap { flex-wrap: wrap; }
+.dev-row { flex-wrap: wrap; }
+.dev-row .sdot.on { background: #0a84ff; }
+.dev-row .dev-act { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.dev-row.pending { background: #fff8e6; }
+.dev-row.blocked b { text-decoration: line-through; color: #999; }
+.role-chip { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; background: #e5e7eb; color: #374151; }
+.role-chip.guest { background: #dbeafe; color: #1e40af; }
+.warn { color: #b45309; }

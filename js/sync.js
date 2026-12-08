@@ -4,26 +4,122 @@
 import { S, saveEinsatz, emit, prefs, savePrefs, blankFloor, hooks } from './state.js';
 import { uid, toast, sheet, esc, $ } from './util.js';
 
-export const SQL = `-- Lagekarte: Tabelle für gemeinsames Bearbeiten (einmalig im SQL Editor ausführen)
+export const SQL = `-- Lagekarte: einmalig im Supabase SQL Editor ausführen
+-- Geräte melden sich anonym an; Zugriff nur für freigegebene Geräte einer Einheit.
+create table if not exists public.lk_units (
+  id text primary key, name text not null,
+  fixed_key text not null, guest_key text not null,
+  created timestamptz not null default now());
+create table if not exists public.lk_members (
+  unit text not null references public.lk_units(id) on delete cascade,
+  uid uuid not null, name text not null default '',
+  role text not null default 'guest' check (role in ('fixed', 'guest')),
+  status text not null default 'pending' check (status in ('pending', 'ok', 'blocked')),
+  updated timestamptz not null default now(),
+  primary key (unit, uid));
 create table if not exists public.lk_items (
-  room    text   not null check (length(room) >= 20),
-  id      text   not null,
-  kind    text   not null,
-  data    jsonb,
-  u       bigint not null,
-  deleted boolean not null default false,
-  primary key (room, id)
-);
+  unit text not null references public.lk_units(id) on delete cascade,
+  room text not null, id text not null, kind text not null, data jsonb,
+  u bigint not null, deleted boolean not null default false,
+  primary key (room, id));
+create index if not exists lk_items_unit on public.lk_items(unit);
+alter table public.lk_units enable row level security;
+alter table public.lk_members enable row level security;
 alter table public.lk_items enable row level security;
--- Zugriff nur mit dem geheimen Einsatz-Code (wird als Header mitgeschickt)
-drop policy if exists "lk room" on public.lk_items;
-create policy "lk room" on public.lk_items for all to anon
-  using  (room = (current_setting('request.headers', true)::json ->> 'x-lk-room'))
-  with check (room = (current_setting('request.headers', true)::json ->> 'x-lk-room'));
-grant select, insert, update, delete on public.lk_items to anon;`;
+
+create or replace function public.lk_ok(p_unit text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from lk_members where unit = p_unit and uid = auth.uid() and status = 'ok') $$;
+create or replace function public.lk_fixed(p_unit text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from lk_members where unit = p_unit and uid = auth.uid() and status = 'ok' and role = 'fixed') $$;
+create or replace function public.lk_key() returns text language sql volatile as $$
+  select replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '') $$;
+
+drop policy if exists "lk items" on public.lk_items;
+create policy "lk items" on public.lk_items for all to authenticated
+  using (public.lk_ok(unit)) with check (public.lk_ok(unit));
+drop policy if exists "lk members" on public.lk_members;
+create policy "lk members" on public.lk_members for select to authenticated
+  using (uid = auth.uid() or public.lk_ok(unit));
+
+create or replace function public.lk_create_unit(p_name text, p_dev text) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_id text := substr(lk_key(), 1, 12); v_f text := lk_key(); v_g text := lk_key();
+begin
+  if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
+  insert into lk_units (id, name, fixed_key, guest_key) values (v_id, p_name, v_f, v_g);
+  insert into lk_members (unit, uid, name, role, status) values (v_id, auth.uid(), p_dev, 'fixed', 'ok');
+  return json_build_object('id', v_id, 'name', p_name, 'fixed_key', v_f, 'guest_key', v_g);
+end $$;
+
+create or replace function public.lk_join(p_unit text, p_key text, p_dev text) returns json
+language plpgsql security definer set search_path = public as $$
+declare un lk_units; m lk_members; v_role text;
+begin
+  if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
+  select * into un from lk_units where id = p_unit;
+  if not found then raise exception 'Einheit unbekannt'; end if;
+  if p_key = un.fixed_key then v_role := 'fixed';
+  elsif p_key = un.guest_key then v_role := 'guest';
+  else raise exception 'Link ungültig oder erneuert'; end if;
+  select * into m from lk_members where unit = p_unit and uid = auth.uid();
+  if not found then
+    insert into lk_members (unit, uid, name, role, status)
+    values (p_unit, auth.uid(), p_dev, v_role, case when v_role = 'fixed' then 'ok' else 'pending' end);
+  elsif m.status <> 'blocked' then
+    update lk_members set name = p_dev, updated = now(),
+      role = case when v_role = 'fixed' then 'fixed' else role end,
+      status = case when v_role = 'fixed' then 'ok' else status end
+    where unit = p_unit and uid = auth.uid();
+  end if;
+  select * into m from lk_members where unit = p_unit and uid = auth.uid();
+  return json_build_object('name', un.name, 'role', m.role, 'status', m.status);
+end $$;
+
+create or replace function public.lk_set_member(p_unit text, p_uid uuid, p_status text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte dürfen freigeben'; end if;
+  if p_uid = auth.uid() then raise exception 'Eigenes Gerät nicht änderbar'; end if;
+  update lk_members set status = p_status, updated = now() where unit = p_unit and uid = p_uid;
+end $$;
+
+create or replace function public.lk_end_guests(p_unit text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte'; end if;
+  update lk_members set status = 'pending', updated = now() where unit = p_unit and role = 'guest' and status = 'ok';
+end $$;
+
+create or replace function public.lk_keys(p_unit text, p_renew boolean default false) returns json
+language plpgsql security definer set search_path = public as $$
+declare un lk_units;
+begin
+  if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte'; end if;
+  if p_renew then update lk_units set fixed_key = lk_key(), guest_key = lk_key() where id = p_unit; end if;
+  select * into un from lk_units where id = p_unit;
+  return json_build_object('fixed_key', un.fixed_key, 'guest_key', un.guest_key);
+end $$;
+
+revoke all on public.lk_units, public.lk_members, public.lk_items from anon;
+grant select, insert, update, delete on public.lk_items to authenticated;
+grant select on public.lk_members to authenticated;
+revoke execute on function public.lk_create_unit(text, text), public.lk_join(text, text, text),
+  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean) from public, anon;
+grant execute on function public.lk_create_unit(text, text), public.lk_join(text, text, text),
+  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean) to authenticated;
+
+-- Live-Kanäle (Kanalname lk:<Einheit>:<…>) nur für freigegebene Geräte
+drop policy if exists "lk rt read" on realtime.messages;
+create policy "lk rt read" on realtime.messages for select to authenticated
+  using (realtime.messages.extension in ('broadcast', 'presence') and public.lk_ok(split_part(realtime.topic(), ':', 2)));
+drop policy if exists "lk rt write" on realtime.messages;
+create policy "lk rt write" on realtime.messages for insert to authenticated
+  with check (realtime.messages.extension in ('broadcast', 'presence') and public.lk_ok(split_part(realtime.topic(), ':', 2)));`;
 
 const BROADCAST_MAX = 120000;   // größere Teile (z. B. Kartenbild) nur als Hinweis senden, Daten aus der Tabelle holen
-let sb = null, chan = null, room = null, eid = null, hashes = {}, timer = null, retry = null, peers = 0, state = 'off';
+let sb = null, chan = null, room = null, unit = null, eid = null, hashes = {}, timer = null, retry = null, peers = 0, state = 'off';
 
 // ---------------------------------------------------------------- Hilfen
 function cyrb(str) {
@@ -46,12 +142,27 @@ export async function lib() {
   });
   return window.supabase;
 }
-export function client(r) {
-  return window.supabase.createClient(prefs.sb.url, prefs.sb.key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { 'x-lk-room': r } },
-    realtime: { params: { eventsPerSecond: 10 } },
-  });
+// Ein gemeinsamer Client; jedes Gerät meldet sich einmalig anonym an (eigene, dauerhafte Geräte-ID)
+let shared = null, authP = null;
+export async function api() {
+  await lib();
+  const cfg = prefs.sb.url + '|' + prefs.sb.key;
+  if (!shared || shared._cfg !== cfg) {
+    shared = window.supabase.createClient(prefs.sb.url, prefs.sb.key, {
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lk-auth' },
+      realtime: { params: { eventsPerSecond: 10 } },
+    });
+    shared._cfg = cfg; authP = null;
+  }
+  if (!authP) authP = (async () => {
+    let s = (await shared.auth.getSession()).data?.session;
+    if (!s) { const r = await shared.auth.signInAnonymously(); if (r.error) throw r.error; s = r.data.session; }
+    try { await shared.realtime.setAuth(s.access_token); } catch {}
+    shared.auth.onAuthStateChange((_e, ss) => { if (ss) try { shared.realtime.setAuth(ss.access_token); } catch {} });
+    return s.user.id;
+  })().catch(e => { authP = null; throw e; });
+  shared._uid = await authP;
+  return shared;
 }
 export function newRoom() {
   const a = 'abcdefghjkmnpqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(24));
@@ -93,12 +204,12 @@ function finish(e) {
 // ---------------------------------------------------------------- Verbindung
 export async function connect(e) {
   disconnect();
-  if (!e?.sync?.room || !configured()) return setState('off');
-  eid = e.id; room = e.sync.room; hashes = loadHashes(eid);
+  if (!e?.sync?.room || !e.sync.unit || !configured()) return setState('off');
+  eid = e.id; room = e.sync.room; unit = e.sync.unit; hashes = loadHashes(eid);
   setState('busy');
-  try { await lib(); } catch { return setState('err', 'Bibliothek nicht geladen'); }
-  sb = client(room);
-  chan = sb.channel('lk-' + room, { config: { broadcast: { self: false }, presence: { key: uid() } } });
+  try { sb = await api(); } catch (err) { return setState('err', err.message || 'Anmeldung fehlgeschlagen'); }
+  if (eid !== e.id) return;
+  chan = sb.channel(`lk:${unit}:${room}`, { config: { private: true, broadcast: { self: false }, presence: { key: uid() } } });
   chan.on('broadcast', { event: 'rows' }, ({ payload }) => receive(payload.rows));
   chan.on('presence', { event: 'sync' }, () => { peers = Object.keys(chan.presenceState()).length; badge(); });
   chan.subscribe(st => { if (st === 'SUBSCRIBED') chan.track({ t: Date.now() }).catch(() => {}); });
@@ -107,8 +218,8 @@ export async function connect(e) {
 }
 export function disconnect() {
   clearTimeout(timer); clearTimeout(retry);
-  if (sb) { try { sb.removeAllChannels(); } catch {} }
-  sb = chan = room = eid = null; peers = 0; setState('off');
+  if (sb && chan) { try { sb.removeChannel(chan); } catch {} }
+  sb = chan = room = unit = eid = null; peers = 0; setState('off');
 }
 
 async function pull(ids) {
@@ -159,16 +270,16 @@ async function push() {
   const its = items(S.e), rows = [], now = Date.now();
   for (const [k, v] of its) {
     const h = H(v.data);
-    if (!hashes[k] || hashes[k][0] !== h) rows.push({ room, id: k, kind: v.kind, data: v.data, u: now, deleted: false, _h: h });
+    if (!hashes[k] || hashes[k][0] !== h) rows.push({ unit, room, id: k, kind: v.kind, data: v.data, u: now, deleted: false, _h: h });
   }
-  for (const k of Object.keys(hashes)) if (!its.has(k) && hashes[k][0] !== 'x') rows.push({ room, id: k, kind: 'del', data: null, u: now, deleted: true, _h: 'x' });
+  for (const k of Object.keys(hashes)) if (!its.has(k) && hashes[k][0] !== 'x') rows.push({ unit, room, id: k, kind: 'del', data: null, u: now, deleted: true, _h: 'x' });
   if (!rows.length) return setState('ok');
   const { error } = await sb.from('lk_items').upsert(rows.map(({ _h, ...r }) => r));
   if (error) { setState(navigator.onLine === false ? 'offline' : 'err', error.message); scheduleRetry(); return; }
   for (const r of rows) hashes[r.id] = [r._h, r.u];
   saveHashes();
   // Live an die anderen Geräte – große Teile nur als Hinweis
-  const live = rows.map(({ _h, room: _r, ...r }) => (JSON.stringify(r.data || '').length > BROADCAST_MAX ? { id: r.id, u: r.u, ref: true } : r));
+  const live = rows.map(({ _h, room: _r, unit: _u, ...r }) => (JSON.stringify(r.data || '').length > BROADCAST_MAX ? { id: r.id, u: r.u, ref: true } : r));
   for (let i = 0; i < live.length; i += 20) chan?.send({ type: 'broadcast', event: 'rows', payload: { rows: live.slice(i, i + 20) } }).catch(() => {});
   setState('ok');
 }
@@ -188,14 +299,15 @@ function badge() {
 }
 
 // ---------------------------------------------------------------- Dialoge
-function joinLink(r) {
-  const base = location.origin + location.pathname;
-  return `${base}#join=${encodeURIComponent(r)}&sb=${encodeURIComponent(btoa(prefs.sb.url + '|' + prefs.sb.key))}`;
-}
 export function setupDlg(after) {
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
   body.innerHTML = `
-    <div class="hint">Einmalig pro Gerät. Die Daten aus deinem Supabase-Projekt findest du unter <b>Project Settings → API</b> (Project URL und „anon“ bzw. „publishable“ Key). Wer einen Einsatz-Link bekommt, braucht das nicht einzutragen.</div>
+    <div class="hint">Einmalig, nur auf dem ersten Tablet – alle weiteren bekommen die Verbindung mit dem Einladungslink.<br>
+      1. Supabase-Projekt anlegen (Region Frankfurt).<br>
+      2. <b>Authentication › Sign In / Providers</b>: „Allow anonymous sign-ins“ einschalten.<br>
+      3. <b>Realtime › Settings</b>: „Allow public access“ ausschalten.<br>
+      4. Das SQL unten im <b>SQL Editor</b> ausführen.<br>
+      5. Unter <b>Project Settings › API</b> Project URL und „anon“/„publishable“ Key hier eintragen.</div>
     <label>Project URL<input class="input" name="url" placeholder="https://xxxx.supabase.co" value="${esc(prefs.sb?.url || '')}" autocomplete="off"></label>
     <label>Anon / Publishable Key<input class="input" name="key" placeholder="eyJ… oder sb_publishable_…" value="${esc(prefs.sb?.key || '')}" autocomplete="off"></label>
     <label>Tabelle anlegen (einmalig im SQL Editor ausführen)<textarea class="input mono" rows="7" readonly>${esc(SQL)}</textarea></label>
@@ -213,60 +325,17 @@ export function setupDlg(after) {
   });
 }
 
-export function shareDlg() {
-  if (!configured()) return setupDlg(shareDlg);
-  const e = S.e;
-  if (!e.sync?.room) {
-    return sheet({
-      title: 'Gemeinsam bearbeiten', body: `<div class="hint">Der Einsatz wird in deinem Supabase-Projekt gespeichert. Andere Geräte treten per Link oder Code bei und sehen jede Änderung sofort. Übertragen werden nur geänderte Teile (meist unter 2 KB pro Änderung).</div>`,
-      buttons: [{ label: 'Abbrechen' }, { label: 'Freigeben', cls: 'primary', onClick: async () => {
-        e.sync = { room: newRoom() }; saveEinsatz(e);
-        localStorage.removeItem('lk:sync:' + e.id);
-        await connect(e); shareDlg();
-      } }],
-    });
-  }
-  const link = joinLink(e.sync.room);
-  const body = `<div class="share-code">${esc(e.sync.room)}</div>
-    <div class="hint">Status: ${esc({ ok: 'synchronisiert', busy: 'wird übertragen…', err: 'Fehler – ' + stateMsg, offline: 'offline, wird nachgeholt', off: 'nicht verbunden' }[state])}${peers > 1 ? ` · ${peers} Geräte verbunden` : ''}</div>
-    <div class="row"><button class="btn primary" data-a="link">Link kopieren</button><button class="btn" data-a="share">Link teilen…</button><button class="btn" data-a="code">Code kopieren</button></div>
-    <div class="hint">Wer den Link oder Code hat, kann den Einsatz sehen und bearbeiten. Nur an Einsatzkräfte weitergeben.</div>
-    <div class="list"><button class="list-btn" data-a="sync">Jetzt synchronisieren</button><button class="list-btn danger" data-a="stop">Auf diesem Gerät nicht mehr teilen</button></div>`;
-  const sh = sheet({ title: 'Gemeinsam bearbeiten', body });
-  sh.body.addEventListener('click', async ev => {
-    const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return;
-    if (a === 'link') navigator.clipboard?.writeText(link).then(() => toast('Link kopiert'), () => toast(link, 8000));
-    if (a === 'code') navigator.clipboard?.writeText(e.sync.room).then(() => toast('Code kopiert'), () => toast(e.sync.room, 8000));
-    if (a === 'share') navigator.share?.({ title: e.title, text: 'Lagekarte: ' + e.title, url: link }).catch(() => {}) ?? toast('Teilen nicht verfügbar');
-    if (a === 'sync') { sh.close(); await pull(); await push(); toast('Synchronisiert'); }
-    if (a === 'stop') { sh.close(); delete e.sync; saveEinsatz(e); localStorage.removeItem('lk:sync:' + e.id); disconnect(); toast('Teilen beendet (Daten bleiben lokal)'); }
-  });
-}
-
-// Beitreten: Code oder Link
-export async function join(input, openFn) {
-  let code = String(input || '').trim();
-  const m = code.match(/join=([^&\s]+)/);
-  if (m) {
-    const sbm = code.match(/sb=([^&\s]+)/);
-    if (sbm && !configured()) { try { const [url, key] = atob(decodeURIComponent(sbm[1])).split('|'); prefs.sb = { url, key }; savePrefs(); } catch {} }
-    code = decodeURIComponent(m[1]);
-  }
-  code = code.toLowerCase();
-  if (code.length < 20) return toast('Ungültiger Code');
-  if (!configured()) return setupDlg(() => join(code, openFn));
-  // schon vorhanden?
+// Einsatz der Einheit laden (beim automatischen Einbuchen)
+export async function join(code, unitId, openFn) {
   const { listEinsaetze, loadEinsatz } = await import('./state.js');
   for (const x of listEinsaetze()) { const ex = loadEinsatz(x.id); if (ex?.sync?.room === code) return openFn(ex.id); }
-  toast('Einsatz wird geladen…');
-  try { await lib(); } catch { return toast('Supabase-Bibliothek nicht verfügbar'); }
-  const c = client(code);
+  let c;
+  try { c = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message, 5000); }
   const { data, error } = await c.from('lk_items').select('id,kind,data,u,deleted').eq('room', code);
-  try { c.removeAllChannels(); } catch {}
   if (error) return toast('Fehler: ' + error.message, 5000);
-  if (!data.length) return toast('Kein Einsatz mit diesem Code gefunden', 4000);
+  if (!data.length) return toast('Einsatz noch nicht verfügbar – bitte gleich erneut versuchen', 4000);
   const e = { v: 1, id: uid(), title: 'Einsatz', ort: '', stichwort: '', created: Date.now(), updated: Date.now(),
-    map: { center: null, zoom: null, base: 'hybrid', objects: [] }, log: [], floors: [], sync: { room: code } };
+    map: { center: null, zoom: null, base: 'hybrid', objects: [] }, log: [], floors: [], sync: { room: code, unit: unitId } };
   const hs = {};
   for (const r of data) { applyRow(e, r); hs[r.id] = [r.deleted ? 'x' : H(r.data), r.u]; }
   finish(e);

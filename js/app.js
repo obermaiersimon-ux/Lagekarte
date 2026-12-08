@@ -3,7 +3,7 @@ import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, ve
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { ICON } from './icons.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
-import { connect as syncConnect, disconnect as syncDisconnect, shareDlg, setupDlg, join as syncJoin } from './sync.js';
+import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
 
 // ---------------------------------------------------------------- Start
@@ -86,10 +86,10 @@ fetch('demo/karte.jpg', { method: 'HEAD' }).then(r => {
 
 $('#importBtn').addEventListener('click', () => $('#importFile').click());
 $('#joinBtn').addEventListener('click', async () => {
-  const c = await promptDlg('Einsatz beitreten', '', 'Code oder Link einfügen');
-  if (c) syncJoin(c, id => openEinsatz(id));
+  const c = await promptDlg('Einheit beitreten', '', 'Einladungslink einfügen');
+  if (c) joinUnit(c);
 });
-$('#syncBadge').addEventListener('click', () => shareDlg());
+$('#syncBadge').addEventListener('click', () => unitDlg());
 $('#importFile').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
@@ -163,7 +163,6 @@ $('#menuBtn').addEventListener('click', () => {
     <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
     <div class="list">
       <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
-      <button class="list-btn" data-a="share">Einzelnen Einsatz teilen (Link/Code)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
       <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
@@ -174,7 +173,6 @@ $('#menuBtn').addEventListener('click', () => {
   sh.body.addEventListener('click', e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     sh.close();
-    if (a === 'share') shareDlg();
     if (a === 'sb') setupDlg();
     if (a === 'meta') editMeta();
     if (a === 'unit') unitDlg();
@@ -208,9 +206,11 @@ function help() {
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
     <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
     <h4>Einheit (mehrere Tablets)</h4>
-    <ul><li>Einmalig: ⋯ › <b>Einheit</b> › Neue Einheit anlegen, dann per <b>Einladungslink</b> alle Tablets hinzufügen. Danach sind sie dauerhaft verbunden, solange die App geöffnet ist.</li>
+    <ul><li>Einmalig: ⋯ › <b>Einheit</b> › Neue Einheit anlegen. Eigene Tablets mit dem <b>Stammgerät-Link</b> hinzufügen: sie sind sofort frei und immer verbunden, solange die App offen ist.</li>
+    <li>Fremde Tablets (Nachbarwehr, KBM …) bekommen den <b>Gast-Link</b>. Sie erscheinen als „wartet auf Freigabe“; ein Stammgerät gibt sie mit einem Tipp frei. Nach Einsatzende ist die Gast-Freigabe automatisch wieder weg.</li>
+    <li>Jedes Tablet kann gesperrt werden (z. B. bei Verlust). <b>Einladungslinks erneuern</b> macht alte Links ungültig.</li>
     <li>Startet ein Tablet einen <b>Neuen Einsatz</b>, werden alle anderen automatisch eingebucht. Läuft schon einer, bietet die App das Beitreten an.</li>
-    <li>Das startende Tablet ist <b>Host</b> (rotes Schild oben). Über das Schild: Host übergeben, Host übernehmen (z. B. wenn das Tablet ausfällt) oder den Einsatz für alle beenden.</li></ul>
+    <li>Das startende Tablet ist <b>Host</b> (rotes Schild oben). Über das Schild: Host an ein anderes Stammgerät übergeben, Host übernehmen (z. B. wenn das Tablet ausfällt) oder den Einsatz für alle beenden.</li></ul>
     <h4>Fahrzeug abstellen</h4>
     <ul><li>Unter ⋯ › <b>Mein Fahrzeug</b> einmal festlegen, zu welchem Fahrzeug dieses Tablet gehört (Zeichen, Text, Funkrufname).</li>
     <li>Am Einsatzort am Fahrzeug den Knopf <b>Fahrzeug abstellen</b> (rechts auf der Karte) drücken, Genauigkeit abwarten, <b>Hier fixieren</b>. Das Fahrzeug steht dann fest auf der Lagekarte, auch wenn das Tablet weggetragen wird. Erneut drücken versetzt es.</li></ul>
@@ -244,9 +244,6 @@ showHome();
 // Beitritts-Link (#join=…)
 function checkJoinHash() {
   if (location.hash.startsWith('#unit=')) { const h = location.hash; history.replaceState(null, '', location.pathname); joinUnit(h); return; }
-  if (!location.hash.startsWith('#join=')) return;
-  const h = location.hash; history.replaceState(null, '', location.pathname);
-  syncJoin(h, id => openEinsatz(id));
 }
 initUnit({ open: id => openEinsatz(id), home: () => showHome() });
 checkJoinHash();
