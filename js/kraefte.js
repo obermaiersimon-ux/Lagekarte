@@ -309,9 +309,9 @@ export function radioSVG(forExport = false) {
     const ids = new Set(['el', ...secs.map(s => s.id)]), rest = forces.filter(f => !ids.has(f.sec));
     if (rest.length) secs.push({ id: 'pool', name: 'Alarmierte Mittel', color: '#c5c9d0', units: rest, virtual: true, pool: true });
   }
-  const CW = 236, GAP = 22, HH = 86, RH = 46, TOP = forExport ? 90 : 16;
+  const CW = 236, GAP = 22, HH = 116, RH = 46, TOP = forExport ? 90 : 16;
   const n = Math.max(1, secs.length), W = Math.max(n * CW + (n - 1) * GAP + 40, 560);
-  const elW = 320, elX = (W - elW) / 2, elH = 92, busY = TOP + elH + 34, colY = busY + 30;
+  const elW = 320, elX = (W - elW) / 2, elH = 92, busY = TOP + elH + 48, colY = busY + 26;
   const maxU = Math.max(1, ...secs.map(s => s.units.length));
   const H = colY + HH + maxU * RH + 30;
   let g = '';
@@ -319,23 +319,30 @@ export function radioSVG(forExport = false) {
   g += `<g data-k="el:" data-drop="el:" class="tap"><rect x="${elX}" y="${TOP}" width="${elW}" height="${elH}" rx="10" fill="#ffd500" stroke="#1b1d21" stroke-width="2"/>
     <text x="${W / 2}" y="${TOP + 28}" text-anchor="middle" font-size="19" font-weight="800">Einsatzleitung</text>
     <text x="${W / 2}" y="${TOP + 52}" text-anchor="middle" font-size="14">${esc(wrapText(el.leiter || 'Einsatzleiter: –', 40))}</text>
-    <text x="${W / 2}" y="${TOP + 74}" text-anchor="middle" font-size="13" fill="#333">${esc(wrapText([el.funk && '📻 ' + el.funk, el.ort].filter(Boolean).join(' · ') || 'Funk: –', 44))}</text></g>`;
+    <text x="${W / 2}" y="${TOP + 74}" text-anchor="middle" font-size="13" fill="#333">${esc(wrapText([el.funk && '📻 ILS ' + el.funk, el.ort].filter(Boolean).join(' · ') || 'Standort / Funk zur Leitstelle: –', 44))}</text></g>`;
   if (secs.length) {
     const x0 = (W - (secs.length * CW + (secs.length - 1) * GAP)) / 2;
     const cx = i => x0 + i * (CW + GAP) + CW / 2;
     const linked = secs.filter(s => !s.pool), last = secs.indexOf(linked[linked.length - 1]);
-    if (linked.length) g += `<line x1="${W / 2}" y1="${TOP + elH}" x2="${W / 2}" y2="${busY}" stroke="#1b1d21" stroke-width="2.5"/>`;
+    if (linked.length) {
+      g += `<line x1="${W / 2}" y1="${TOP + elH}" x2="${W / 2}" y2="${busY}" stroke="#1b1d21" stroke-width="2.5"/>`;
+      // Führungskanal zwischen Einsatzleitung und Abschnitten (Empfehlung ZA-ED)
+      g += el.fk
+        ? `<g data-k="el:" class="tap"><rect x="${W / 2 + 10}" y="${TOP + elH + 9}" width="${Math.min(260, 40 + el.fk.length * 8.5)}" height="26" rx="13" fill="#0057b8"/><text x="${W / 2 + 24}" y="${TOP + elH + 27}" font-size="13.5" font-weight="800" fill="#fff">📻 ${esc(wrapText(el.fk, 26))}</text></g>`
+        : `<g data-k="el:" class="tap"><text x="${W / 2 + 12}" y="${TOP + elH + 27}" font-size="12.5" fill="#8a8f98">📻 Führungskanal: – (Empfehlung ZA-ED)</text></g>`;
+    }
     if (linked.length > 1) g += `<line x1="${cx(0)}" y1="${busY}" x2="${cx(last)}" y2="${busY}" stroke="#1b1d21" stroke-width="2.5"/>`;
     secs.forEach((s, i) => {
       const x = x0 + i * (CW + GAP), c = cx(i);
       if (!s.pool) g += `<line x1="${c}" y1="${busY}" x2="${c}" y2="${colY}" stroke="#1b1d21" stroke-width="2.5" ${s.virtual ? 'stroke-dasharray="6 5"' : ''}/>`;
-      if (s.funk) g += `<text x="${c + 6}" y="${busY + 19}" font-size="12" font-weight="700" fill="#0057b8">📻 ${esc(wrapText(s.funk, 22))}</text>`;
       g += `<g data-drop="${s.pool ? 'pool:' : s.virtual ? 'el:' : 'sec:' + s.id}" class="col"><rect x="${x - 4}" y="${colY - 4}" width="${CW + 8}" height="${H - colY - 10}" rx="12" fill="rgba(0,0,0,0)" class="drop-bg"/>
         <g data-k="${s.virtual ? 'el:' : 'sec:' + s.id}" class="tap"><rect x="${x}" y="${colY}" width="${CW}" height="${HH}" rx="10" fill="#fff" stroke="${s.color}" stroke-width="3" ${s.pool ? 'stroke-dasharray="6 5"' : ''}/>
         <rect x="${x}" y="${colY}" width="${CW}" height="10" rx="4" fill="${s.color}"/>
         <text x="${x + 12}" y="${colY + 32}" font-size="16" font-weight="800">${esc(wrapText(s.name, 24))}</text>
         <text x="${x + 12}" y="${colY + 53}" font-size="13">${esc(wrapText(s.virtual ? '' : 'EAL: ' + (s.leiter || '–'), 30))}</text>
-        <text x="${x + 12}" y="${colY + 73}" font-size="12" fill="#555">${esc(wrapText([s.pool ? '' : stText([0, 1, 2].map(k => s.units.filter(f => f.status !== 'anfahrt').reduce((a, f) => a + (+(f.staerke || [])[k] || 0), 0))), s.auftrag].filter(Boolean).join(' · '), 34))}</text></g>`;
+        <text x="${x + 12}" y="${colY + 73}" font-size="12" fill="#555">${esc(wrapText([s.pool ? '' : stText([0, 1, 2].map(k => s.units.filter(f => f.status !== 'anfahrt').reduce((a, f) => a + (+(f.staerke || [])[k] || 0), 0))), s.auftrag].filter(Boolean).join(' · '), 34))}</text>
+        ${s.pool ? '' : `<path d="M${x + 1.5} ${colY + 86} h${CW - 3} v${HH - 96} a8.5 8.5 0 0 1 -8.5 8.5 h${-(CW - 20)} a8.5 8.5 0 0 1 -8.5 -8.5 z" fill="${s.virtual ? '#f1f2f4' : '#e8f0fb'}"/>
+        <text x="${x + 12}" y="${colY + 106}" font-size="13" font-weight="800" fill="${s.virtual || !s.funk ? '#8a8f98' : '#0057b8'}">📻 ${esc(wrapText(s.virtual ? 'über Führungskanal' + (el.fk ? ' ' + el.fk : '') : (s.funk || 'Kanal: –'), 28))}</text>`}</g>`;
       s.units.forEach((f, j) => {
         const y = colY + HH + 8 + j * RH, ab = f.status === 'anfahrt';
         g += `<g data-k="force:${f.id}" data-drag="force:${f.id}" class="tap unit"><rect x="${x + 8}" y="${y}" width="${CW - 16}" height="${RH - 6}" rx="7" fill="${ab ? '#fff' : '#f5f6f8'}" stroke="${ab ? '#8a8f98' : '#d5d8de'}" ${ab ? 'stroke-dasharray="5 4"' : ''}/>
@@ -359,11 +366,14 @@ function editEL() {
   const el = E().el || {};
   const body = `<form class="form" onsubmit="return false">
     <label>Einsatzleiter (Name / Funkrufname)<input class="input" name="leiter" value="${esc(el.leiter || '')}" placeholder="z. B. Kdt. Huber, Florian Musterstadt 1"></label>
-    <label>Funk Einsatzleitung<input class="input" name="funk" value="${esc(el.funk || '')}" placeholder="z. B. TMO 1234 Führung"></label>
+    <label>Führungskanal Einsatzleitung ↔ Abschnitte<input class="input" name="fk" list="lkFk" value="${esc(el.fk ?? 'ZA-ED')}" placeholder="ZA-ED"></label>
+    <datalist id="lkFk"><option value="ZA-ED"></datalist>
+    <div class="hint">Empfehlung: ZA-ED. Wird in der Funkskizze über den Abschnitten angezeigt.</div>
+    <label>Funk zur Leitstelle<input class="input" name="funk" value="${esc(el.funk || '')}" placeholder="z. B. TMO-Gruppe der ILS"></label>
     <label>Standort Einsatzleitung<input class="input" name="ort" value="${esc(el.ort || '')}" placeholder="z. B. ELW am Marktplatz"></label></form>`;
   sheet({ title: 'Einsatzleitung', body, buttons: [{ label: 'Abbrechen' }, { label: 'Speichern', cls: 'primary', onClick: api => {
     const d = new FormData(api.body.querySelector('form'));
-    commit(e => { e.el = { leiter: d.get('leiter').trim(), funk: d.get('funk').trim(), ort: d.get('ort').trim() }; });
+    commit(e => { e.el = { leiter: d.get('leiter').trim(), fk: d.get('fk').trim(), funk: d.get('funk').trim(), ort: d.get('ort').trim() }; });
   } }] });
 }
 
@@ -374,7 +384,7 @@ export function editSection(id, after) {
   body.innerHTML = `
     <label>Name des Abschnitts<input class="input" name="name" value="${esc(s.name || '')}" placeholder="z. B. EA 1 Brandbekämpfung Nord"></label>
     <label>Abschnittsleiter<input class="input" name="leiter" value="${esc(s.leiter || '')}" placeholder="Name / Funkrufname"></label>
-    <label>Funk (Gruppe / Kanal)<input class="input" name="funk" value="${esc(s.funk || '')}" placeholder="z. B. DMO 307"></label>
+    <label>Funkkanal im Abschnitt<input class="input" name="funk" value="${esc(s.funk || '')}" placeholder="z. B. DMO 307"></label>
     <label>Auftrag<input class="input" name="auftrag" value="${esc(s.auftrag || '')}"></label>
     <label>Farbe<div class="swatches inline">${SEC_COLORS.map(c => `<label class="sw ${c === s.color ? 'on' : ''}" style="--c:${c}"><input type="radio" name="color" value="${c}" ${c === s.color ? 'checked' : ''}></label>`).join('')}</div></label>`;
   body.addEventListener('change', ev => { if (ev.target.name === 'color') body.querySelectorAll('.sw').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); });

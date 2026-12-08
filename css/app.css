@@ -399,3 +399,51 @@ body[data-mode=menu] #undoBtn, body[data-mode=menu] #redoBtn { visibility: hidde
 .tiles.small .tile-ic svg { width: 30px; height: 30px; }
 .tiles.small .tile small { flex-basis: 100%; }
 @media (orientation: portrait) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+/* Unteransicht Karte / Grundriss */
+.seg.sub { display: none; margin-left: 8px; }
+body[data-mode=map] .seg.sub, body[data-mode=floor] .seg.sub { display: flex; }
+.seg.sub button { padding: 6px 12px; min-height: 34px; font-size: 14px; }
+.tiles.small { grid-template-columns: 1fr; }
+/* Großbild-Präsentation (16:9, ca. 40 Zoll): Lagekarte groß, daneben Innenansicht, Funkskizze, Kräfte, Wetter/Meldungen */
+.pres-panel, .map-cap { display: none; }
+body[data-mode=present] main { grid-template-columns: 1.55fr 1.05fr 0.85fr; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+body[data-mode=present] #mapView { grid-column: 1; grid-row: 2 / span 2; }
+body[data-mode=present] #floorView { grid-column: 2; grid-row: 2; }
+body[data-mode=present] #presRadio { grid-column: 2; grid-row: 3; }
+body[data-mode=present] #presForces { grid-column: 3; grid-row: 2; }
+body[data-mode=present] #presSide { grid-column: 3; grid-row: 3; }
+body[data-mode=present] .pres-panel { display: flex; flex-direction: column; background: #fff; border-radius: 10px; padding: 10px 12px; min-height: 0; overflow: hidden; font-size: clamp(12px, .85vw, 22px); }
+body[data-mode=present] .pres-log { display: none !important; }
+body[data-mode=present] .map-cap { display: block; }
+.pres-panel h3 { margin: 0 0 6px; font-size: 1.05em; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.pres-panel h3:not(:first-child) { margin-top: 10px; }
+.pp-big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.pp-big b { font-size: 2.3em; color: var(--red); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.pp-big span { color: var(--muted); }
+.pp-scroll { overflow: hidden; flex: 1; min-height: 0; -webkit-mask-image: linear-gradient(#000 85%, transparent); mask-image: linear-gradient(#000 85%, transparent); }
+.pp-sec { display: flex; justify-content: space-between; gap: 6px; border-left: 5px solid var(--c); padding: 2px 8px; margin: 8px 0 3px; background: #f5f6f8; border-radius: 4px; }
+.pp-sec span { color: #0057b8; font-weight: 700; white-space: nowrap; }
+.pp-unit { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 6px; }
+.pp-unit i { width: .7em; height: .7em; border-radius: 50%; flex: none; }
+.pp-unit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-unit small { color: var(--muted); }
+.pp-unit em { font-style: normal; font-variant-numeric: tabular-nums; color: #444; }
+.pp-svg { flex: 1; min-height: 0; }
+.pp-svg svg { width: 100%; height: 100%; display: block; }
+.pp-wx { display: flex; align-items: center; gap: 12px; }
+.pp-wx svg { width: 5.5em; height: 5.5em; flex: none; }
+.pp-wx div { display: flex; flex-direction: column; }
+.pp-wx b { font-size: 1.5em; color: #0057b8; }
+.pp-wx small { color: var(--muted); }
+.pp-alert { background: #fff4e5; border-left: 5px solid #ff9500; padding: 3px 8px; margin-top: 6px; font-weight: 700; border-radius: 4px; }
+.pp-log { display: flex; gap: 8px; padding: 2px 0; }
+.pp-log b { font-variant-numeric: tabular-nums; min-width: 3em; }
+@media (orientation: portrait) {
+  body[data-mode=present] main { grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
+  body[data-mode=present] #mapView { grid-column: 1 / -1; grid-row: 2; }
+  body[data-mode=present] #floorView { grid-column: 1; grid-row: 3; }
+  body[data-mode=present] #presRadio { grid-column: 2; grid-row: 3; }
+  body[data-mode=present] #presForces { grid-column: 1; grid-row: 4; }
+  body[data-mode=present] #presSide { grid-column: 2; grid-row: 4; }
+  body[data-mode=present] .pres-panel { font-size: 12px; }
+}

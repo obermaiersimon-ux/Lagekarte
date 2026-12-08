@@ -44,11 +44,14 @@
     <div class="seg" id="modeSeg">
       <button data-mode="menu" class="seg-home" aria-label="Übersicht" title="Übersicht"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
       <button data-mode="map">Lagekarte</button>
-      <button data-mode="floor">Grundriss</button>
       <button data-mode="forces">Kräfte</button>
       <button data-mode="radio">Funkskizze</button>
       <button data-mode="weather">Wetter</button>
       <button data-mode="present">Präsentation</button>
+    </div>
+    <div class="seg sub" id="subSeg">
+      <button data-mode="map">Karte</button>
+      <button data-mode="floor">Grundriss</button>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="undoBtn" aria-label="Rückgängig" disabled><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
@@ -69,6 +72,7 @@
         <div id="mapChip" class="chip hidden"></div>
         <div id="presLog" class="pres-log"></div>
         <div id="windBox" class="wind-box"></div>
+        <div class="pres-cap map-cap">Lagekarte</div>
       </div>
       <aside id="logPanel" class="panel"></aside>
     </section>
@@ -82,6 +86,9 @@
       <div class="pres-cap">Innenansicht</div>
     </section>
 
+    <section id="presForces" class="pres-panel"></section>
+    <section id="presRadio" class="pres-panel"></section>
+    <section id="presSide" class="pres-panel"></section>
     <section id="menuView" class="view pageview"></section>
     <section id="forceView" class="view pageview"></section>
     <section id="radioView" class="view pageview"></section>

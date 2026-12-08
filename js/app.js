@@ -1,8 +1,8 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
-import { renderForces, renderRadio, totals as forceTotals, stText, poolCount } from './kraefte.js';
-import { renderWeather, refreshWeather, windText } from './wetter.js';
+import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel } from './kraefte.js';
+import { renderWeather, refreshWeather, windText, windArrow, dirName } from './wetter.js';
 import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
@@ -128,8 +128,11 @@ function openEinsatz(id, fresh = false) {
 
 function setMode(m) {
   if (m !== 'present') S.view = null;
+  if (m === 'map' || m === 'floor') lastMapSub = m;
   document.body.dataset.mode = m;
-  $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  // Grundriss ist eine Unterfunktion der Lagekarte
+  $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m || (m === 'floor' && b.dataset.mode === 'map')));
+  $$('#subSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   if (S.e) { S.e.lastMode = m; }
   if (m === 'menu') renderMenu();
   else if (m === 'map') {
@@ -147,7 +150,7 @@ function setMode(m) {
 }
 
 // ---------------------------------------------------------------- Startmenü (Kacheln)
-let autoSearch = false;
+let autoSearch = false, lastMapSub = 'map';
 const TI = d => `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const TILE_ICONS = {
   map: TI('<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/>'),
@@ -168,21 +171,20 @@ function renderMenu() {
   const pool = poolCount(), last = e.log[e.log.length - 1];
   const start = e.created, dur = Math.max(0, Math.round((Date.now() - start) / 60000));
   const tiles = [
-    ['map', 'Lagekarte', `${e.map.objects.length} Einträge · ${veh} Zeichen`, '#e30613'],
-    ['floor', 'Grundriss', `${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? ` · ${done}/${rooms.length} Räume durchsucht` : ''}`, '#1b1d21'],
+    ['map', 'Lagekarte', `${veh} Zeichen · Grundriss ${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? `, ${done}/${rooms.length} Räume durchsucht` : ''}`, '#e30613'],
     ['forces', 'Kräfte', t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
     ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
     ['weather', 'Wetter', e.weather?.cur ? `Wind ${windText(e.weather).replace(/ \(\d+°\)/, '').replace(/ \(Bft \d+\)/, '')}` : 'Wind, Temperatur, Warnungen', '#0057b8'],
-    ['present', 'Präsentation', 'Karte und Innenansicht für die Lagebesprechung', '#34c759'],
+    ['present', 'Präsentation', 'Alles auf einen Blick für den großen Bildschirm', '#34c759'],
+    ['log', 'Einsatzverlauf', last ? hhmm(last.t) + ' ' + last.text : '', '#6b7280'],
   ];
   $('#menuView').innerHTML = `<div class="page menu-page">
     <div class="menu-head">
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
       <button class="btn" data-menu="meta">Einsatzdaten</button></div>
-    <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" data-go="${m}" style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
+    <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' ? 'data-menu="log"' : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     <div class="tiles small">
-      <button class="tile" data-menu="log" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.log}</span><b>Einsatzverlauf</b><small>${last ? esc(hhmm(last.t) + ' ' + last.text) : ''}</small></button>
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
     </div>
     <p class="hint">Zwischen den Bereichen wechselst du jederzeit oben in der Leiste; das Kachel-Symbol ganz links bringt dich hierher zurück.</p></div>`;
@@ -211,10 +213,34 @@ function renderPresent() {
     + (e.weather?.cur && !v ? `<span class="pm">Wind ${esc(windText(e.weather).replace(/ \(\d+°\)/, ''))}</span>` : '')
     + (v ? viewBar() : '<button class="btn small" data-rec="list">Aufzeichnungen</button>')
     + `<span class="pc">${hhmm(v ? v.t : Date.now())}</span>`;
+  renderPresPanels(rows);
   const last = rows.slice(-5).reverse();
   $('#presLog').innerHTML = last.length ? `<h4>${v ? 'Meldungen bis ' + hhmm(v.t) : 'Letzte Meldungen'}</h4>` + last.map(r => `<div class="pr"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('') : '';
 }
 setInterval(renderPresent, 20000);
+
+// Großbild-Präsentation: Zusammenfassung aller Bereiche (für ca. 40-Zoll-Bildschirm, 16:9)
+function renderPresPanels(rows) {
+  const e = S.e, v = S.view, forces = ((v && v.forces) || e.forces || []).filter(f => f.status !== 'ab');
+  const t = forceTotals(e), secs = sectionsOf(e);
+  const st = f => stText((f.staerke || [0, 0, 0]).map(z => +z || 0));
+  const groups = [...secs.map(s => ({ name: s.name, color: s.color, funk: s.funk, units: forces.filter(f => f.sec === s.id) })),
+    { name: 'Direkt Einsatzleitung', color: '#ffd500', units: forces.filter(f => f.sec === 'el') },
+    { name: 'Alarmierte Mittel', color: '#8a8f98', units: forces.filter(f => !f.sec || (f.sec !== 'el' && !secs.some(s => s.id === f.sec))) }].filter(g => g.units.length);
+  $('#presForces').innerHTML = `<h3>Kräfte</h3>
+    <div class="pp-big"><b>${stText(t.s)}</b><span>${t.pa ? `PA ${t.pa} · ` : ''}${t.n} Einheit${t.n === 1 ? '' : 'en'} vor Ort</span></div>
+    <div class="pp-scroll">${groups.map(g => `<div class="pp-sec" style="--c:${g.color}"><b>${esc(g.name)}</b>${g.funk ? `<span>📻 ${esc(g.funk)}</span>` : ''}</div>
+      ${g.units.map(f => `<div class="pp-unit"><i style="background:${STATUS[f.status]?.color || '#888'}"></i><span>${esc(f.name || f.typ)}${f.name && f.typ ? ` <small>${esc(f.typ)}</small>` : ''}</span><em>${st(f)}</em></div>`).join('')}`).join('')
+      || '<p class="muted">Noch keine Einheiten erfasst.</p>'}</div>`;
+  const { svg } = radioSVG();
+  $('#presRadio').innerHTML = `<h3>Funkskizze</h3><div class="pp-svg">${svg.replace(/ width="[\d.]+" height="[\d.]+"/, ' preserveAspectRatio="xMidYMid meet"')}</div>`;
+  const wx = e.weather, c = wx?.cur;
+  $('#presSide').innerHTML = `<h3>Wetter</h3>${c ? `<div class="pp-wx">${windArrow(86, c.wdir)}<div><b>${dirName(c.wdir)} ${c.wspd ?? '–'} km/h</b><span>Böen ${c.gust ?? '–'} km/h · Bft ${c.wspd != null ? [1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118].findIndex(x => c.wspd < x) + 1 || 12 : '–'}</span>
+      <span>${c.temp != null ? String(c.temp).replace('.', ',') + ' °C' : ''}${c.hum != null ? ' · ' + c.hum + ' %' : ''}${c.cond ? ' · ' + esc(c.cond) : ''}</span><small>Stand ${hhmm(wx.obs || wx.t)}</small></div></div>
+      ${(wx.alerts || []).slice(0, 2).map(a => `<div class="pp-alert">${esc(a.head || a.ev)}</div>`).join('')}` : '<p class="muted">Noch keine Wetterdaten.</p>'}
+    <h3>${v ? 'Meldungen bis ' + hhmm(v.t) : 'Letzte Meldungen'}</h3>
+    <div class="pp-scroll">${rows.slice(-10).reverse().map(r => `<div class="pp-log"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('')}</div>`;
+}
 bindViewBar($('#presBar'));
 recState.onView = snap => {
   if (snap && document.body.dataset.mode !== 'present') return setMode('present');
@@ -236,7 +262,13 @@ onChange(() => {
 
 window.addEventListener('lk:mode', e => setMode(e.detail));
 $('#windBox').addEventListener('click', () => { if (document.body.dataset.mode === 'map') setMode('weather'); });
-$('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+$('#modeSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]'); if (!b) return;
+  // „Lagekarte“ öffnet die zuletzt benutzte Unteransicht (Karte oder Grundriss)
+  if (b.dataset.mode === 'map' && document.body.dataset.mode !== 'floor' && lastMapSub === 'floor') return setMode('floor');
+  setMode(b.dataset.mode);
+});
+$('#subSeg').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
 $('#backBtn').addEventListener('click', () => { persist(); showHome(); });
 $('#undoBtn').addEventListener('click', () => undo() || toast('Nichts rückgängig zu machen'));
 $('#redoBtn').addEventListener('click', () => redo());
@@ -352,7 +384,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '24';
+export const APP_VERSION = '25';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -363,7 +395,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     location.reload();
   });
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
-    const check = () => reg.update().catch(() => {});
+    const check = () => { try { reg?.update?.()?.catch?.(() => {}); } catch {} };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
     setInterval(check, 30 * 60e3);
   }).catch(() => {});
