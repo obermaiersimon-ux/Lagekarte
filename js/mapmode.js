@@ -391,11 +391,12 @@ function arrowAngle(pts) {
   return Math.atan2(end.y - a.y, end.x - a.x) * 180 / Math.PI;
 }
 
+const presenting = () => document.body.dataset.mode === 'present';
 function drawObj(o) {
-  const sel = tool === 'select';
+  const sel = tool === 'select' && !presenting();
   if (o.kind === 'symbol' || o.kind === 'text') {
     const mk = L.marker(o.ll, { icon: o.kind === 'symbol' ? symIcon(o) : textIcon(o), draggable: sel, keyboard: false, autoPan: false });
-    mk.on('click', () => { if (tool === 'select') editObj(o.id); });
+    mk.on('click', () => { if (sel) editObj(o.id); });
     mk.on('dragstart', () => snapshot());
     mk.on('dragend', ev => { const ll = ev.target.getLatLng(); const obj = find(o.id); if (obj) { obj.ll = llArr(ll); persist(); emit(); } });
     mk.addTo(objLayer);
@@ -415,7 +416,7 @@ function drawObj(o) {
     L.marker(o.pts[o.pts.length - 1], { icon: headIcon(o, arrowAngle(o.pts)), interactive: false, keyboard: false }).addTo(objLayer);
   }
   const hit = (o.kind === 'area' ? L.polygon : L.polyline)(o.pts, { opacity: 0, fillOpacity: o.kind === 'area' ? 0.001 : 0, weight: 26, interactive: sel });
-  hit.on('click', () => editObj(o.id));
+  hit.on('click', () => { if (sel) editObj(o.id); });
   hit.addTo(objLayer);
   if (o.label && prefs.showLabels) {
     const at = o.kind === 'area' ? L.polygon(o.pts).getBounds().getCenter() : o.pts[Math.floor(o.pts.length / 2)];

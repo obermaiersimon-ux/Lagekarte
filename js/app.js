@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, render as renderMap, exportMap, resizeMap } from './mapmode.js';
+import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
 import { ICON } from './icons.js';
 import { connect as syncConnect, disconnect as syncDisconnect, shareDlg, setupDlg, join as syncJoin } from './sync.js';
@@ -112,15 +112,37 @@ function setMode(m) {
   document.body.dataset.mode = m;
   $$('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   if (S.e) { S.e.lastMode = m; }
-  if (m === 'map') openMap(); else openFloor();
+  if (m === 'map') openMap();
+  else if (m === 'floor') openFloor();
+  else { openMap(); openFloor(); renderPresent(); }
 }
+
+// ---------------------------------------------------------------- Präsentation
+const hhmm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+function renderPresent() {
+  if (document.body.dataset.mode !== 'present' || !S.e) return;
+  const e = S.e, rows = timelineEntries();
+  const start = rows.length ? Math.min(e.created || Infinity, rows[0].t) : e.created;
+  const dur = Math.max(0, Math.round((Date.now() - start) / 60000));
+  $('#presBar').innerHTML = ''
+    + (e.stichwort ? `<span class="pm">${esc(e.stichwort)}</span>` : '')
+    + (e.ort ? `<span class="pm">${esc(e.ort)}</span>` : '')
+    + (start ? `<span class="pm">seit ${hhmm(start)} (${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min)</span>` : '')
+    + `<span class="pc">${hhmm(Date.now())}</span>`;
+  const last = rows.slice(-5).reverse();
+  $('#presLog').innerHTML = last.length ? '<h4>Letzte Meldungen</h4>' + last.map(r => `<div class="pr"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('') : '';
+}
+setInterval(renderPresent, 20000);
 
 onChange(() => {
   if (!S.e) return;
   $('#eTitle').textContent = S.e.title;
   $('#undoBtn').disabled = !S.undo.length;
   $('#redoBtn').disabled = !S.redo.length;
-  if (document.body.dataset.mode === 'map') renderMap(); else renderFloor();
+  const md = document.body.dataset.mode;
+  if (md !== 'floor') renderMap();
+  if (md !== 'map') renderFloor();
+  renderPresent();
 });
 
 window.addEventListener('lk:mode', e => setMode(e.detail));
@@ -128,7 +150,7 @@ $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('[data
 $('#backBtn').addEventListener('click', () => { persist(); showHome(); });
 $('#undoBtn').addEventListener('click', () => undo() || toast('Nichts rückgängig zu machen'));
 $('#redoBtn').addEventListener('click', () => redo());
-$('#exportBtn').addEventListener('click', () => (document.body.dataset.mode === 'map' ? exportMap() : exportFloorDlg()));
+$('#exportBtn').addEventListener('click', () => (document.body.dataset.mode === 'floor' ? exportFloorDlg() : exportMap()));
 $('#eTitle').addEventListener('click', editMeta);
 $('#menuBtn').addEventListener('click', () => {
   const sh = sheet({ title: 'Einstellungen', body: `
@@ -175,6 +197,10 @@ function help() {
     <li>Mit <b>zwei Fingern</b> kann man immer verschieben und zoomen.</li>
     <li><b>Einsatzverlauf</b> (Listen-Knopf): Meldungen mit Uhrzeit eintragen. Jedes Zeichen bekommt automatisch eine Uhrzeit.</li>
     <li><b>Zeitstrahl</b> unten: Lage zu einem früheren Zeitpunkt zeigen oder ▶ den Verlauf abspielen.</li></ul>
+    <h4>Präsentation</h4>
+    <ul><li>Zeigt Lagekarte und Innenansicht nebeneinander (iPad hochkant: untereinander), mit Einsatzdaten, Uhrzeit und den letzten Meldungen. Nur Ansehen: verschieben und zoomen geht, Bearbeiten nicht.</li>
+    <li>Ideal für die Lagebesprechung oder per AirPlay auf einem Bildschirm. Mit Mehrgeräte-Sync aktualisiert sich die Präsentation live.</li>
+    <li>Unten bei der Innenansicht das Geschoss wählen, auf der Karte mit dem Zeitstrahl den Verlauf abspielen.</li></ul>
     <h4>Grundriss</h4>
     <ul><li><b>Wand</b>: grob zeichnen – Striche werden automatisch gerade, rechtwinklig und am Raster ausgerichtet. Ein Rechteck in einem Zug wird zu vier Wänden.</li>
     <li><b>Skizze</b>: frei skizzieren und danach mit <b>Umwandeln</b> in einen Grundriss verwandeln.</li>
@@ -186,7 +212,7 @@ function help() {
 }
 
 // iPad: Größenänderung / Drehen
-window.addEventListener('resize', () => { resizeMap(); if (document.body.dataset.mode === 'floor') renderFloor(); });
+window.addEventListener('resize', () => { resizeMap(); if (document.body.dataset.mode !== 'map') renderFloor(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 

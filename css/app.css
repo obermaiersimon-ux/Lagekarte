@@ -220,3 +220,26 @@ body.log-open .panel { width: min(380px, 42vw); }
 .sub { margin: 16px 0 2px; font-size: 15px; }
 .chip-opt { border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 14px; padding: 6px 10px; font-weight: 700; font-size: 13px; }
 .chip-opt.on { background: #34c759; color: #fff; }
+
+/* Präsentation: Lagekarte und Innenansicht nebeneinander, nur ansehen */
+.pres-bar, .pres-log, .pres-cap { display: none; }
+body[data-mode=present] main { display: grid; grid-template-columns: 1.25fr 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 6px; background: var(--dark); padding: 0 6px calc(var(--sab) + 6px); }
+body[data-mode=present] .view { position: relative; inset: auto; display: flex; border-radius: 10px; overflow: hidden; min-height: 0; }
+body[data-mode=present] #floorView { display: block; }
+body[data-mode=present] #mapTools, body[data-mode=present] #floorTools, body[data-mode=present] #mapChip, body[data-mode=present] #floorChip,
+body[data-mode=present] #mapDraw, body[data-mode=present] #mapCtl, body[data-mode=present] #logPanel,
+body[data-mode=present] #undoBtn, body[data-mode=present] #redoBtn, body[data-mode=present] .ftabs [data-act=addfloor] { display: none !important; }
+body[data-mode=present] .pres-bar { display: flex; grid-column: 1 / -1; align-items: baseline; gap: 18px; color: #fff; padding: 8px 6px 2px; flex-wrap: wrap; }
+.pres-bar .pt { font-size: 22px; font-weight: 800; }
+.pres-bar .pm { color: #cfd3d9; font-size: 16px; }
+.pres-bar .pc { margin-left: auto; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+body[data-mode=present] .pres-log { display: block; position: absolute; left: 10px; top: 10px; z-index: 800; max-width: min(360px, 70%);
+  background: rgba(255,255,255,.95); border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.25); padding: 8px 10px; font-size: 14px; }
+.pres-log:empty { display: none !important; }
+.pres-log h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #6b7280); }
+.pres-log .pr { display: flex; gap: 8px; padding: 2px 0; }
+.pres-log .pr b { font-variant-numeric: tabular-nums; min-width: 42px; }
+body[data-mode=present] .pres-cap { display: block; position: absolute; left: 10px; top: 10px; z-index: 800; background: rgba(27,29,33,.85); color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 700; font-size: 14px; }
+@media (orientation: portrait) {
+  body[data-mode=present] main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr); }
+}

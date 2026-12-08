@@ -42,6 +42,8 @@ export function openFloor() {
   requestAnimationFrame(() => { fit(); render(); });
 }
 
+const presenting = () => document.body.dataset.mode === 'present';
+
 function init() {
   inited = true;
   const tb = $('#floorTools');
@@ -64,13 +66,14 @@ function init() {
   $('#floorTabs').addEventListener('click', e => {
     const t = e.target.closest('[data-floor]');
     if (t) {
-      if (t.dataset.floor === floorId) return floorMenu();
+      if (t.dataset.floor === floorId) return presenting() ? (fit(), render()) : floorMenu();
+      if (presenting()) { floorId = t.dataset.floor; fit(); render(); return; }
       floorId = t.dataset.floor; render(); return;
     }
     if (e.target.closest('[data-act=addfloor]')) addFloorDlg();
   });
   bindGestures();
-  new ResizeObserver(() => render()).observe($('#floorSvg'));
+  new ResizeObserver(() => { if (presenting()) fit(); render(); }).observe($('#floorSvg'));
 }
 
 function setTool(t) {
@@ -111,11 +114,15 @@ function fit() {
   V.s = clamp(Math.min(r.width / w, r.height / h), 2, 200);
   V.ox = r.width / 2 - ((b[0] + b[2]) / 2) * V.s;
   V.oy = r.height / 2 - ((b[1] + b[3]) / 2) * V.s;
+  if (presenting()) { // Platz für Geschoss-Leiste unten lassen
+    const k = Math.min(1, (r.height - 60) / r.height); V.s *= k;
+    V.ox = r.width / 2 - ((b[0] + b[2]) / 2) * V.s; V.oy = (r.height - 60) / 2 - ((b[1] + b[3]) / 2) * V.s;
+  }
 }
 
 // ---------------------------------------------------------------- Rendern
 export function render() {
-  if (!inited || !S.e || document.body.dataset.mode !== 'floor') return;
+  if (!inited || !S.e || !['floor', 'present'].includes(document.body.dataset.mode)) return;
   const svg = $('#floorSvg');
   const r = svg.getBoundingClientRect();
   const fl = F();
@@ -295,7 +302,7 @@ function bindGestures() {
   let nav0 = null;
   attachGestures(svg, {
     penOnly: () => prefs.penOnly,
-    navFirst: p => tool === 'hand' && !hitTest(toW(p)) && !endpointAt(toW(p)),
+    navFirst: p => presenting() || tool === 'hand' && !hitTest(toW(p)) && !endpointAt(toW(p)),
     onNavStart(c) { nav0 = { s: V.s, w: toW(c) }; },
     onNav({ c, scale }) {
       V.s = clamp(nav0.s * scale, 2, 400);
@@ -307,6 +314,7 @@ function bindGestures() {
       V.ox = p[0] - w[0] * V.s; V.oy = p[1] - w[1] * V.s; render();
     },
     onStrokeStart(p) {
+      if (presenting()) return;
       const w = toW(p);
       if (tool === 'hand') {
         const ep = endpointAt(w);

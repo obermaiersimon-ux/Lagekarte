@@ -42,6 +42,7 @@
     <div class="seg" id="modeSeg">
       <button data-mode="map">Lagekarte</button>
       <button data-mode="floor">Grundriss</button>
+      <button data-mode="present">Präsentation</button>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="undoBtn" aria-label="Rückgängig" disabled><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
@@ -52,6 +53,7 @@
   </header>
 
   <main>
+    <div id="presBar" class="pres-bar"></div>
     <section id="mapView" class="view">
       <div class="map-wrap">
         <div id="map"></div>
@@ -60,6 +62,7 @@
         <div id="mapCtl" class="fabs"></div>
         <div id="mapChip" class="chip hidden"></div>
         <div id="timeline" class="timeline"></div>
+        <div id="presLog" class="pres-log"></div>
       </div>
       <aside id="logPanel" class="panel"></aside>
     </section>
@@ -69,6 +72,7 @@
       <nav class="toolbar" id="floorTools"></nav>
       <div id="floorChip" class="chip hidden"></div>
       <div id="floorTabs" class="ftabs"></div>
+      <div class="pres-cap">Innenansicht</div>
     </section>
   </main>
 </section>
