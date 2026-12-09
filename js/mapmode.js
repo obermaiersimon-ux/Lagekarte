@@ -2,7 +2,7 @@
 import { S, commit, snapshot, persist, emit, prefs, savePrefs } from './state.js';
 import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
 import { recordDlg } from './record.js';
-import { sectionsOf, editSection } from './kraefte.js';
+import { sectionsOf, editSection, unplacedForces, linkForce, forceSym, forceLabel } from './kraefte.js';
 import { windBadge } from './wetter.js';
 import { plans, objCardHTML, bindObjCard, openViewer } from './plaene.js';
 import { ICON } from './icons.js';
@@ -49,7 +49,7 @@ const WEIGHT = { arrow: 6, line: 5, barrier: 7, free: 4, area: 3 };
 const SYM_PX = { s: 34, m: 46, l: 64 };
 
 let map, objLayer, baseLayers = [], locLayer, planLayer, imgLayer = null;
-let inited = false, tool = 'select', placingSym = null;
+let inited = false, tool = 'select', placingSym = null, placingForce = null;
 let stroke = null;
 
 const find = id => S.e.map.objects.find(o => o.id === id);
@@ -95,6 +95,11 @@ function init() {
   planLayer = L.layerGroup().addTo(map);
   window.addEventListener('lk:plans', () => { if (S.e) render(); });
   bindObjCard($('#planHint'));
+  $('#placeBox').addEventListener('click', () => {
+    const up = unplacedForces(); if (!up.length) return;
+    const sh = sheet({ title: 'Einheit auf der Karte platzieren', body: `<div class="list">${up.map(f => `<button class="list-btn" data-f="${f.id}"><span class="chip-sym">${symbolSVG(forceSym(f), { text: f.typ })}</span> ${esc(forceLabel(f))}</button>`).join('')}</div><p class="hint">Auswählen, dann auf die Karte tippen. Name und Typ bleiben mit Kräfteübersicht und Funkskizze verknüpft.</p>` });
+    sh.body.addEventListener('click', ev => { const id = ev.target.closest('[data-f]')?.dataset.f; if (!id) return; sh.close(); const f = up.find(x => x.id === id); placingSym = forceSym(f); placingForce = id; setTool('symbol'); });
+  });
   map.on('moveend', () => {
     if (!S.e) return;
     const c = map.getCenter();
@@ -140,12 +145,12 @@ function markColor() { $$('#mapTools .sw').forEach(b => b.classList.toggle('on',
 
 function setTool(t) {
   tool = t;
-  if (t !== 'symbol') placingSym = null;
+  if (t !== 'symbol') { placingSym = null; placingForce = null; }
   $$('#mapTools .tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   $('#mapDraw').classList.toggle('active', t !== 'select');
   const chip = $('#mapChip');
   const hint = {
-    symbol: placingSym ? `<span class="chip-sym">${symbolSVG(placingSym)}</span> ${esc(symbolById(placingSym).name)}: auf die Karte tippen` : '',
+    symbol: placingSym ? `<span class="chip-sym">${symbolSVG(placingSym)}</span> ${esc(placingForce ? forceLabel(S.e.forces.find(f => f.id === placingForce) || {}) : symbolById(placingSym).name)}: auf die Karte tippen` : '',
     arrow: 'Pfeil zeichnen (Vormarsch, Angriffsweg)', line: 'Linie zeichnen (z. B. Schlauchleitung)',
     barrier: 'Absperrung zeichnen', area: 'Bereich umfahren (z. B. Gefahrenbereich)', building: 'Gebäude mit dem Lasso umfahren', free: 'Freihand zeichnen',
     text: 'Tippen, um Text zu setzen',
@@ -213,6 +218,12 @@ function bindOverlay() {
     onStrokeEnd(p, isTap) {
       const pts = stroke; stroke = null; svg.innerHTML = '';
       if (!pts) return;
+      if (tool === 'symbol' && placingSym && placingForce) {   // Einheit aus Kräfteübersicht/Funkskizze platzieren
+        const f = S.e.forces.find(x => x.id === placingForce), fid = placingForce, oid = uid();
+        const sd = symbolById(placingSym);
+        commit(e => { e.map.objects.push({ id: oid, t: Date.now(), kind: 'symbol', sym: placingSym, ll: llArr(toLL(pts[0])), size: prefs.symSize, label: f?.name || '', text: sd.editableText ? (f?.typ || '') : '' }); linkForce(fid, oid); });
+        setTool('select'); return;
+      }
       if (tool === 'symbol' && placingSym) return addObj({ kind: 'symbol', sym: placingSym, ll: llArr(toLL(pts[0])), size: prefs.symSize, label: '', text: '' });
       if (tool === 'text') {
         const ll = llArr(toLL(pts[0]));
@@ -324,6 +335,8 @@ export function render() {
       .on('click', () => openViewer(p.id)).addTo(planLayer);
   }
   $('#planHint').innerHTML = objCardHTML();
+  const up = presenting() || S.view ? [] : unplacedForces();
+  $('#placeBox').innerHTML = up.length ? `<button class="plan-hint" data-a="place"><b>${up.length}</b>&nbsp;Einheit${up.length === 1 ? '' : 'en'} noch nicht auf der Karte</button>` : '';
   const wb = $('#windBox');
   if (wb) wb.innerHTML = windBadge(S.e.weather);
   renderLog();
@@ -726,8 +739,8 @@ function renderLog() {
 }
 
 // ---------------------------------------------------------------- Export (PNG)
-export async function exportMap() {
-  toast('Export wird erstellt…', 4000);
+export async function exportMap(asBlob = false) {
+  if (!asBlob) toast('Export wird erstellt…', 4000);
   const size = map.getSize(), W = size.x, H = size.y;
   const HEAD = 76, SIDE = Math.round(clamp(W * 0.34, 300, 420)), SC = 2;
   const cv = document.createElement('canvas');
@@ -781,9 +794,28 @@ export async function exportMap() {
   // Seitenleiste Einsatzverlauf
   drawSide(ctx, W, HEAD, SIDE, H, stand);
 
-  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const blob = await new Promise(r => cv.toBlob(r, asBlob ? 'image/jpeg' : 'image/png', 0.85));
+  if (asBlob) return blob;
   const d = new Date(stand);
   await shareOrDownload(blob, `${safeName(S.e.title)}_Lage_${d.toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`);
+}
+
+// Lagekarte als Bild für Berichte (z. B. Einsatztagebuch der Doku) – auch wenn die Karte gerade nicht sichtbar ist
+export async function mapReportBlob() {
+  const v = $('#mapView'), off = !['map', 'present'].includes(document.body.dataset.mode);
+  if (off) v.classList.add('offscreen');
+  const keep = inited ? { c: map.getCenter(), z: map.getZoom() } : null;
+  try {
+    if (!inited) openMap(); else map.invalidateSize();
+    const m = S.e.map, pts = m.objects.flatMap(o => (o.ll ? [o.ll] : o.pts || []));
+    if (pts.length) map.fitBounds(L.latLngBounds(pts), { animate: false, padding: [70, 70], maxZoom: 19 });
+    await new Promise(r => setTimeout(r, 400));
+    return await exportMap(true);
+  } finally {
+    if (keep) map.setView(keep.c, keep.z, { animate: false });
+    if (off) v.classList.remove('offscreen');
+    setTimeout(() => inited && map.invalidateSize(), 50);
+  }
 }
 
 async function renderTiles(W, H, SC) {

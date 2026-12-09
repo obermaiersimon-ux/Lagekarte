@@ -48,7 +48,7 @@
 
   /* ---------- Einstellungen laden (nicht vertraulich, unverschlüsselt) ---------- */
   async function loadSettings() { try { const s = await DB.get('kv', 'settings'); if (s) { delete s.logo; delete s.wehr; st = { ...st, ...s }; } } catch (e) {} Cloud.configure(cfg()); await loadLogo(); }
-  async function saveSettings() { await DB.put('kv', st, 'settings'); Cloud.configure(cfg()); }
+  async function saveSettings() { if (LK && LK.setVehicle && st.fahrzeug) LK.setVehicle(st.fahrzeug); await DB.put('kv', st, 'settings'); Cloud.configure(cfg()); }
   async function loadLogo() {
     if (logoImg) return;
     const i = new Image(); i.src = LOGO; try { await i.decode(); logoImg = i; } catch (e) {}
@@ -167,7 +167,16 @@
 
   /* ---------- Ansichten ---------- */
   function stopViews() { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; document.querySelectorAll('.ov').forEach(o => o.remove()); }
+  // Fahrzeug dieses iPads: gemeinsam mit der Lagekarte (dort „Mein Fahrzeug“)
+  function syncVehicle() {
+    try {
+      const lk = LK && LK.vehicle ? LK.vehicle() : (JSON.parse(localStorage.getItem('lk:prefs') || '{}').myVeh || {}).text;
+      if (lk && lk !== st.fahrzeug) st.fahrzeug = lk;
+      else if (!lk && st.fahrzeug && LK && LK.setVehicle) LK.setVehicle(st.fahrzeug);
+    } catch (e) {}
+  }
   async function render() {
+    syncVehicle();
     urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
     $('#back').hidden = view.name === 'home';
     $('#hsub').textContent = st.fahrzeug ? 'Fahrzeug: ' + st.fahrzeug : 'Fahrzeug in den Einstellungen festlegen';
@@ -401,6 +410,8 @@
         const sig = {}; for (const k of ['el', 'etb']) { const png = pads[k] && pads[k].png(), name = m.querySelector('#sn_' + k).value.trim(); if (png || name) sig[k] = { name, png }; }
         if (!sig.el || !sig.etb) { if (!(await ask('Unterschriften unvollständig', 'Trotzdem abschließen', 'Im Einsatztagebuch bleibt dann ein leeres Unterschriftenfeld zum späteren Unterschreiben auf Papier.'))) return; }
         e.sig = sig; e.status = 'abgeschlossen'; e.ende = Date.now();
+        // Lage aus der Lagekarte ins Einsatztagebuch übernehmen (Lagekarte, Grundriss, Funkskizze, Stärke, Wetter)
+        if (LK && LK.report && e.lk) { const okb = m.querySelector('#ok'); okb.disabled = true; okb.textContent = 'Lage wird übernommen …'; try { e.lage = await LK.report(); } catch (err) { toast('Lagekarte konnte nicht übernommen werden: ' + err.message, 5000); } }
       }
       await Repo.saveEinsatz(e); m.remove(); await render();
       if (closing) runQueue();

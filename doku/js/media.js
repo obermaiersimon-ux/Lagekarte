@@ -219,6 +219,43 @@
         MX.forEach(x => page.drawLine({ start: { x, y: top }, end: { x, y }, thickness: .5, color: LINE }));
       });
     }
+    // Lage aus der Lagekarte: Stärkemeldung, Wetter, Lagekarte, Grundriss, Funkskizze
+    if (!MESS && e.lage) {
+      const Lg = e.lage, st = Lg.staerke;
+      if (st && st.rows && st.rows.length) {
+        heading('Stärkemeldung', 60);
+        const SC = [CW - 110 - 90 - 70 - 34, 110, 90, 70, 34], SX = SC.reduce((a, w, i) => (a.push(a[i] + w), a), [ML]);
+        const sh = () => { page.drawRectangle({ x: ML, y: y - 18, width: CW, height: 18, color: NAVY }); ['Einheit', 'Abschnitt', 'Status', 'Stärke', 'PA'].forEach((t, k) => page.drawText(t, { x: SX[k] + 4, y: y - 13, size: 8.5, font: B, color: rgb(1, 1, 1) })); y -= 18; };
+        need(40); sh();
+        for (const r of st.rows) {
+          const l0 = wrap(r[0], R, 9, SC[0] - 8), h = l0.length * 11.5 + 6;
+          if (y - h < BOT) { newPage(); sh(); }
+          l0.forEach((l, k) => page.drawText(l, { x: SX[0] + 4, y: y - 11 - k * 11.5, size: 9, font: R, color: INK }));
+          r.slice(1).forEach((v, k) => page.drawText(safe(v).slice(0, 22), { x: SX[k + 1] + 4, y: y - 11, size: 9, font: R, color: INK }));
+          y -= h; page.drawLine({ start: { x: ML, y }, end: { x: ML + CW, y }, thickness: .4, color: LINE });
+        }
+        need(18); page.drawText(safe('Gesamt vor Ort: ' + st.total), { x: ML, y: y - 13, size: 9.5, font: B, color: INK }); y -= 20;
+      }
+      if (Lg.wetter && Lg.wetter.length) {
+        heading('Wetter am Einsatzort');
+        for (const [k, v] of Lg.wetter) { const ls = wrap(v, R, 9.5, CW - 100), h = ls.length * 12.5 + 4; need(h); page.drawText(safe(k), { x: ML, y: y - 11, size: 9.5, font: R, color: MUT }); ls.forEach((l, i) => page.drawText(l, { x: ML + 100, y: y - 11 - i * 12.5, size: 9.5, font: R, color: INK })); y -= h; }
+      }
+      for (const p of Lg.pages || []) {
+        try {
+          const img = await doc.embedJpg(p.data);
+          newPage(); heading(p.title + (Lg.at ? ` (Stand ${fT(Lg.at)} Uhr)` : ''));
+          const avail = y - BOT, sc = Math.min(CW / img.width, avail / img.height), scR = Math.min(CW / img.height, avail / img.width);
+          if (scR > sc * 1.25) {   // Querformat gedreht, damit die Karte die Seite füllt
+            const w = img.width * scR, h = img.height * scR;
+            page.drawImage(img, { x: ML + (CW + h) / 2, y: y - w, width: w, height: h, rotate: PDFLib.degrees(90) });
+            y -= w + 10;
+          } else {
+            page.drawImage(img, { x: ML + (CW - img.width * sc) / 2, y: y - img.height * sc, width: img.width * sc, height: img.height * sc });
+            y -= img.height * sc + 10;
+          }
+        } catch (err) {}
+      }
+    }
     if (!MESS) {
     // Unterschriften (Einsatzleiter, Tagebuchführer)
     y -= 16; need(118);

@@ -1,6 +1,6 @@
 // Kräfteübersicht und Funkskizze / Einsatzabschnitte
 // Daten im Einsatz: e.forces (Einheiten), e.sections (Einsatzabschnitte), e.el (Einsatzleitung)
-import { S, commit } from './state.js';
+import { S, commit, hooks } from './state.js';
 import { SYMBOLS, symbolById, symbolSVG } from './symbols.js';
 import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload, safeName, fmtTime, fmtDateTime, toLocalInput, loadImage, svgDataUrl } from './util.js';
 
@@ -155,9 +155,36 @@ function editForce(id, preset = {}) {
       else if (before !== x.status) ev.log.push({ id: uid(), t: Date.now(), text: `${forceLabel(x)}: ${STATUS[x.status].name}` });
     });
   } }];
-  if (id) buttons.unshift({ label: 'Löschen', cls: 'danger', onClick: () => commit(ev => { ev.forces = ev.forces.filter(y => y.id !== id); }) });
+  if (id) buttons.unshift({ label: 'Löschen', cls: 'danger', onClick: () => commit(ev => { const o = ev.forces.find(y => y.id === id)?.obj; ev.forces = ev.forces.filter(y => y.id !== id); if (o) ev.map.objects = ev.map.objects.filter(x => x.id !== o); }) });
   sheet({ title: id ? 'Einheit bearbeiten' : 'Einheit erfassen', body, buttons, wide: true });
 }
+
+// ---------------------------------------------------------------- Abgleich Lagekarte <-> Kräfte <-> Funkskizze
+// Jedes Fahrzeug auf der Karte ist automatisch eine Einheit (mit Verknüpfung f.obj). Name und Typ werden in beide
+// Richtungen übernommen: Was zuletzt geändert wurde, gilt (Vergleich mit dem zuletzt abgeglichenen Stand f._sync).
+export const isVehicleObj = o => o.kind === 'symbol' && (symbolById(o.sym).cat === 'fzg' || (symbolById(o.sym).cat === 'einh' && !['el', 'ea'].includes(o.sym)));
+export function reconcile(e) {
+  if (!e) return;
+  e.forces ||= [];
+  const objs = new Map(e.map.objects.map(o => [o.id, o]));
+  const linked = new Set();
+  for (const f of e.forces) {
+    if (!f.obj) continue;
+    const o = objs.get(f.obj);
+    if (!o) { delete f.obj; delete f._sync; continue; }      // Zeichen auf der Karte gelöscht: Einheit bleibt
+    linked.add(o.id);
+    const last = f._sync || { n: f.name || '', t: f.typ || '' };
+    const oN = o.label || '', oT = o.text || '';
+    if (oN !== last.n) f.name = oN; else if ((f.name || '') !== last.n) o.label = f.name || '';
+    if (symbolById(o.sym).editableText) { if (oT !== last.t && oT) f.typ = oT; else if ((f.typ || '') !== last.t) o.text = f.typ || ''; }
+    f._sync = { n: f.name || '', t: f.typ || '' };
+  }
+  for (const o of e.map.objects) if (!linked.has(o.id) && isVehicleObj(o)) { const id = forceFromObj(e, o); const f = e.forces.find(x => x.id === id); f._sync = { n: f.name || '', t: f.typ || '' }; }
+}
+hooks.reconcile = reconcile;
+// Einheiten ohne Zeichen auf der Karte (zum Platzieren auf der Lagekarte)
+export const unplacedForces = (e = S.e) => (e?.forces || []).filter(f => !f.obj && f.status !== 'ab');
+export function linkForce(fid, oid) { const f = S.e.forces.find(x => x.id === fid); if (f) { f.obj = oid; f._sync = { n: f.name || '', t: f.typ || '' }; } }
 
 function unlinkedVehicles() {
   const e = E(), linked = new Set((e.forces || []).map(f => f.obj).filter(Boolean));
@@ -411,12 +438,14 @@ export function editSection(id, after) {
   sheet({ title: id ? 'Einsatzabschnitt' : 'Neuer Einsatzabschnitt', body, buttons });
 }
 
-async function exportRadio() {
-  toast('Export wird erstellt…');
+export const radioReportBlob = () => exportRadio(true);
+async function exportRadio(asBlob = false) {
+  if (!asBlob) toast('Export wird erstellt…');
   const { svg, W, H } = radioSVG(true);
   const img = await loadImage(svgDataUrl(svg));
   const SC = 2, cv = document.createElement('canvas'); cv.width = W * SC; cv.height = H * SC;
   const ctx = cv.getContext('2d'); ctx.scale(SC, SC); ctx.drawImage(img, 0, 0, W, H);
-  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const blob = await new Promise(r => cv.toBlob(r, asBlob ? 'image/jpeg' : 'image/png', 0.85));
+  if (asBlob) return blob;
   await shareOrDownload(blob, `${safeName(E().title)}_Funkskizze.png`);
 }

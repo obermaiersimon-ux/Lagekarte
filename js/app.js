@@ -1,8 +1,8 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
-import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
-import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES } from './kraefte.js';
-import { renderWeather, refreshWeather, windText, windArrow, dirName } from './wetter.js';
+import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
+import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } from './floormode.js';
+import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
+import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
 import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
 import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
@@ -214,6 +214,35 @@ function applyFax(e, r) {
   }
   e.log.push({ id: uid(), t: Date.now(), text: `Alarmfax übernommen${r.nr ? ' – Einsatz-Nr. ' + r.nr : ''}${e.forces.length ? ` · ${e.forces.length} Einsatzmittel` : ''}` });
   saveEinsatz(e);
+}
+
+// ---------------------------------------------------------------- Lagebericht (für das Einsatztagebuch der Doku)
+async function toJpegData(blob, max = 2400) {
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    return { data: cv.toDataURL('image/jpeg', 0.82), w: cv.width, h: cv.height };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function buildReport() {
+  const e = S.e; if (!e) return null;
+  const pages = [];
+  const add = async (title, p) => { try { const j = await toJpegData(await p); if (j) pages.push({ title, ...j }); } catch (err) { console.warn('Bericht', title, err); } };
+  await add('Lagekarte', mapReportBlob());
+  await add('Grundriss', floorsReportBlob());
+  if ((e.forces || []).length || (e.sections || []).length) await add('Funkskizze / Einsatzabschnitte', radioReportBlob());
+  const secName = id => id === 'el' ? 'Einsatzleitung' : (e.sections || []).find(s => s.id === id)?.name || 'nicht zugeordnet';
+  const t = forceTotals(e);
+  const staerke = {
+    rows: (e.forces || []).map(f => [forceLabel(f), secName(f.sec), STATUS[f.status]?.name || '', stText((f.staerke || [0, 0, 0]).map(z => +z || 0)), String(+f.pa || 0)]),
+    total: `${stText(t.s)} · ${t.n} Einheiten vor Ort${t.pa ? ` · ${t.pa} PA-Träger` : ''}`,
+  };
+  const wx = e.weather, wetter = wx?.cur ? [['Stand', fmtDateTime(wx.obs || wx.t)], ['Wetter', weatherLine(wx)], ['Quelle', [wx.src, wx.station].filter(Boolean).join(', ')], ...(wx.alerts || []).map(a => ['Warnung', a.head || a.ev])].filter(x => x[1]) : [];
+  return { at: Date.now(), title: e.title, pages, staerke, wetter };
 }
 
 // ---------------------------------------------------------------- Dokumentation (Einsatzdoku, eingebettet)
@@ -486,7 +515,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '33';
+export const APP_VERSION = '34';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -511,7 +540,7 @@ async function hardUpdate() {
   } catch {}
   location.reload();
 }
-$('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <a href="#" id="hardUpdate">App aktualisieren</a>`);
+$('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <a href="#" id="hardUpdate">App aktualisieren</a> · <a href="https://github.com/obermaiersimon-ux/Lagekarte/archive/refs/heads/main.zip" target="_blank" rel="noopener">App als ZIP herunterladen</a>`);
 $('#hardUpdate').addEventListener('click', e => { e.preventDefault(); hardUpdate(); });
 // Persistenten Speicher anfragen (Safari löscht sonst ggf. nach längerer Nichtnutzung)
 navigator.storage?.persist?.().catch(() => {});
@@ -524,6 +553,11 @@ window.Lagekarte = {
   rooms: () => (S.e ? listRooms(S.e, roomArea) : []),
   // Einsatzdaten für die Doku (ohne Mitteiler/Bemerkung – die bleiben nur im Speicher, s. takeFax)
   einsatz: () => S.e && { id: S.e.id, created: S.e.created, ...(S.e.alarm || {}), stichwort: S.e.alarm?.stichwort || S.e.stichwort || S.e.title, strasse: S.e.alarm?.strasse || S.e.ort || '' },
+  // Fahrzeug dieses Tablets – gilt für Lagekarte und Doku gemeinsam
+  vehicle: () => (prefs.myVeh ? (prefs.myVeh.text || prefs.myVeh.label || '') : ''),
+  setVehicle: name => { name = String(name || '').trim(); if (!name) return; prefs.myVeh = { key: prefs.myVeh?.key || Math.random().toString(36).slice(2, 10), sym: prefs.myVeh?.sym || 'fw-hlf', label: prefs.myVeh?.label || '', ...prefs.myVeh, text: name }; savePrefs(); },
+  // Lagebericht für das Einsatztagebuch: Lagekarte, Grundriss, Funkskizze als Bilder, Stärkemeldung und Wetter
+  report: async () => buildReport(),
   // Fax-Foto lesen (für die Doku beim Abschließen)
   readFax: async file => bestFax(await readFaxImage(file)),
   takeFax: id => { const f = pendingFax && pendingFax.id === id ? pendingFax.data : null; pendingFax = null; return f; },

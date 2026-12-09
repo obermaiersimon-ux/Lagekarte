@@ -504,3 +504,6 @@ body[data-mode=doku] #exportBtn, body[data-mode=doku] #undoBtn, body[data-mode=d
 .fax-res { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 8px 0 4px; font-size: 13px; background: #f5f6f8; border-radius: 8px; padding: 8px 10px; }
 .fax-res dt { font-weight: 700; color: #4b5563; } .fax-res dd { margin: 0; }
 .fax-box details { margin-top: 6px; }
+.place-box { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + 14px); z-index: 790; }
+.place-box:empty { display: none; }
+#mapView.offscreen { display: flex !important; position: fixed !important; left: -12000px; top: 0; width: 1400px; height: 950px; }

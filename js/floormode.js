@@ -969,8 +969,9 @@ export function exportFloorDlg() {
   });
 }
 
-async function exportFloors(floors) {
-  toast('Export wird erstellt…');
+export function floorsReportBlob() { const fls = S.e.floors.filter(f => contentBounds(f)); return fls.length ? exportFloors(fls.slice().reverse(), true) : null; }
+async function exportFloors(floors, asBlob = false) {
+  if (!asBlob) toast('Export wird erstellt…');
   const PX = 50, PAD = 1.2, HEAD = 70, GAP = 50, WIDTH_MIN = 700;
   const parts = floors.map(fl => {
     const b = contentBounds(fl) || [0, 0, 10, 8];
@@ -1000,7 +1001,8 @@ async function exportFloors(floors) {
   const SC = Math.min(2, 8000 / Math.max(W, H));
   const cv = document.createElement('canvas'); cv.width = W * SC; cv.height = H * SC;
   const ctx = cv.getContext('2d'); ctx.scale(SC, SC); ctx.drawImage(img, 0, 0, W, H);
-  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const blob = await new Promise(r => cv.toBlob(r, asBlob ? 'image/jpeg' : 'image/png', 0.85));
+  if (asBlob) return blob;
   await shareOrDownload(blob, `${safeName(S.e.title)}_Grundriss${floors.length === 1 ? '_' + safeName(floors[0].name) : ''}.png`);
 }
 

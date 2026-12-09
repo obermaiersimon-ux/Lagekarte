@@ -69,9 +69,9 @@ export function snapshot() {
   if (S.undo.length > 80) S.undo.shift();
   S.redo = [];
 }
-export const hooks = { afterPersist: null };
+export const hooks = { afterPersist: null, reconcile: null };
 export function persist() { saveEinsatz(S.e); hooks.afterPersist?.(); }
-export function commit(fn) { snapshot(); fn(S.e); persist(); emit(); }
+export function commit(fn) { snapshot(); fn(S.e); hooks.reconcile?.(S.e); persist(); emit(); }
 export function undo() {
   if (!S.undo.length) return false;
   S.redo.push(JSON.stringify(S.e)); S.e = JSON.parse(S.undo.pop()); persist(); emit(); return true;
