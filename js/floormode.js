@@ -36,6 +36,8 @@ let drag = null, preview = null;
 const FL = () => S.view?.floors || S.e.floors;
 const NORTH = () => (S.view ? S.view.north : S.e?.north) || 0;
 const F = () => FL().find(f => f.id === floorId) || FL()[0];
+const BG = fl => S.e?.floorBg?.[fl.id] || null;     // Feuerwehrplan als Hintergrund des Geschosses
+const PT_M = 0.0254 / 72;                             // PDF-Punkt in Meter (bei Maßstab 1:1)
 const toW = p => [(p[0] - V.ox) / V.s, (p[1] - V.oy) / V.s];
 const snapG = v => Math.round(v / GRID) * GRID;
 
@@ -95,11 +97,13 @@ function setTool(t) {
     door: 'Auf eine Wand tippen, um eine Tür zu setzen',
     window: 'Auf eine Wand tippen, um ein Fenster zu setzen',
     stairs: 'Tippen, um eine Treppe zu setzen',
-    room: 'In einen Raum tippen, um ihn zu nummerieren und zu benennen',
+    room: 'In einen Raum tippen – oder auf dem Plan ein Rechteck über den Raum ziehen',
     search: 'Raum antippen: nicht → 1× → 2× durchsucht (nochmal tippen setzt zurück)',
     text: 'Tippen, um einen Text zu setzen',
     symbol: placingSym ? `<span class="chip-sym">${symbolSVG(placingSym)}</span> ${esc(symbolById(placingSym).name)}: tippen zum Setzen` : '',
     eraser: 'Über Elemente wischen, um sie zu löschen',
+    bgmove: 'Plan mit dem Finger verschieben',
+    calib: 'Eine bekannte Strecke auf dem Plan nachziehen (z. B. Gebäudelänge)',
   }[t];
   const chip = $('#floorChip');
   chip.innerHTML = hint ? `${hint} <button class="chip-x" aria-label="Beenden">✕</button>` : '';
@@ -114,6 +118,7 @@ function contentBounds(fl) {
   for (const w of fl.walls) { add(w.a); add(w.b); }
   for (const s of fl.sketch) s.pts.forEach(add);
   for (const it of fl.items) add([it.x, it.y]);
+  const bg = BG(fl); if (bg) { add([bg.x, bg.y]); add([bg.x + bg.w, bg.y + bg.h]); }
   if (!xs.length) return null;
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
@@ -287,7 +292,8 @@ function floorSVG(fl, { dims = false, sel } = {}) {
   const items = fl.items.filter(i => i.type === 'stairs').map(i => itemSVG(i, sel?.id === i.id)).join('');
   const items2 = fl.items.filter(i => i.type !== 'stairs').map(i => itemSVG(i, sel?.id === i.id, fl)).join('');
   const fills = fl.items.filter(i => i.type === 'room').map(i => { const r = roomRegion(fl, i), st = SEARCH[i.search?.n || 0]; return r ? `<path d="${r.path}" fill="${st.fill}" fill-opacity="${st.op}"/>` : ''; }).join('');
-  return `${fills}${sk}${items}${wallsSVG(fl, { sel })}${dims ? dimsSVG(fl) : ''}${items2}`;
+  const bg = BG(fl), bgs = bg ? `<image href="${bg.src}" x="${f3(bg.x)}" y="${f3(bg.y)}" width="${f3(bg.w)}" height="${f3(bg.h)}" opacity="${bg.op ?? 0.7}" preserveAspectRatio="none"/>` : '';
+  return `${bgs}${fills}${sk}${items}${wallsSVG(fl, { sel })}${dims ? dimsSVG(fl) : ''}${items2}`;
 }
 
 // ---------------------------------------------------------------- Treffer
@@ -352,6 +358,8 @@ function bindGestures() {
         return;
       }
       if (tool === 'eraser') { drag = { kind: 'erase', snap: false }; eraseAt(w); return; }
+      if (tool === 'bgmove') { const bg = BG(F()); if (bg) drag = { kind: 'bg', start: w, orig: [bg.x, bg.y], snap: false }; return; }
+      if (tool === 'calib' || tool === 'room') { preview = [p]; $('#fPreview').innerHTML = tool === 'room' ? '<rect fill="rgba(227,6,19,.12)" stroke="#e30613" stroke-width="2" stroke-dasharray="6 4"/>' : '<line stroke="#3d7bd9" stroke-width="3" stroke-linecap="round"/>'; return; }
       if (tool === 'sketch' || tool === 'wall') {
         preview = [p];
         $('#fPreview').innerHTML = `<polyline fill="none" stroke="${tool === 'wall' ? '#1b1d21' : '#7d8894'}" stroke-width="${tool === 'wall' ? 3 : 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -368,6 +376,8 @@ function bindGestures() {
           let np = [snapG(w[0]), snapG(w[1])];
           for (const wall of fl.walls) for (const k of ['a', 'b']) if (dist(wall[k], drag.p) < 1e-6) wall[k] = np.slice();
           drag.p = np;
+        } else if (drag.kind === 'bg') {
+          const bg = BG(fl); bg.x = f3(drag.orig[0] + w[0] - drag.start[0]); bg.y = f3(drag.orig[1] + w[1] - drag.start[1]);
         } else if (drag.kind === 'move') {
           const h = drag.hit;
           if (h.type === 'item') {
@@ -375,6 +385,7 @@ function bindGestures() {
             const dx = w[0] - drag.start[0], dy = w[1] - drag.start[1];
             drag.orig ||= [it.x, it.y];
             it.x = drag.orig[0] + dx; it.y = drag.orig[1] + dy;
+            if (it.poly) { drag.origPoly ||= it.poly.map(q => q.slice()); it.poly = drag.origPoly.map(q => [f3(q[0] + dx), f3(q[1] + dy)]); }
             if (it.type === 'stairs') { it.x = snapG(it.x); it.y = snapG(it.y); }
           } else if (h.type === 'opening') {
             const o = fl.openings.find(x => x.id === h.id), wall = fl.walls.find(x => x.id === o.wall);
@@ -387,7 +398,10 @@ function bindGestures() {
       }
       if (preview) {
         preview.push(p);
-        $('#fPreview polyline')?.setAttribute('points', preview.map(q => q.join(',')).join(' '));
+        const a = preview[0];
+        if (tool === 'room') { const r = $('#fPreview rect'); r?.setAttribute('x', Math.min(a[0], p[0])); r?.setAttribute('y', Math.min(a[1], p[1])); r?.setAttribute('width', Math.abs(p[0] - a[0])); r?.setAttribute('height', Math.abs(p[1] - a[1])); }
+        else if (tool === 'calib') { const l = $('#fPreview line'); l?.setAttribute('x1', a[0]); l?.setAttribute('y1', a[1]); l?.setAttribute('x2', p[0]); l?.setAttribute('y2', p[1]); }
+        else $('#fPreview polyline')?.setAttribute('points', preview.map(q => q.join(',')).join(' '));
       }
     },
     onStrokeCancel() { if (drag?.snap) { persist(); emit(); } drag = null; preview = null; render(); },
@@ -398,6 +412,16 @@ function bindGestures() {
         if (d.snap) { cleanupWalls(F()); persist(); emit(); return; }
         render();
         if (d.kind === 'tap' || d.kind === 'move') { if (d.sel) editHit(d.sel); }
+        return;
+      }
+      if (preview && (tool === 'room' || tool === 'calib')) {
+        const a = toW(preview[0]); preview = null; $('#fPreview').innerHTML = '';
+        if (tool === 'calib') { if (!isTap && dist(a, w) > 0.2) calibrate(a, w); return; }
+        if (!isTap && Math.abs(w[0] - a[0]) > 0.6 && Math.abs(w[1] - a[1]) > 0.6) {
+          const x0 = f3(Math.min(a[0], w[0])), y0 = f3(Math.min(a[1], w[1])), x1 = f3(Math.max(a[0], w[0])), y1 = f3(Math.max(a[1], w[1]));
+          return roomDlg(null, [(x0 + x1) / 2, (y0 + y1) / 2], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+        }
+        if (isTap) return roomDlg(null, w);
         return;
       }
       if (preview) {
@@ -411,7 +435,6 @@ function bindGestures() {
       if (!isTap) return;
       if (tool === 'door' || tool === 'window') return addOpening(w, tool);
       if (tool === 'stairs') return commit(() => F().items.push({ id: uid(), type: 'stairs', x: snapG(w[0]), y: snapG(w[1]), w: 1.2, l: 3, rot: 0 }));
-      if (tool === 'room') return roomDlg(null, w);
       if (tool === 'search') { const rm = roomAt(F(), w[0], w[1]) || (hitTest(w)?.it?.type === 'room' ? hitTest(w).it : null); if (!rm) return toast('Hier ist kein nummerierter Raum – zuerst mit „Raum“ anlegen'); return setSearch(rm, ((rm.search?.n || 0) + 1) % 3); }
       if (tool === 'text') return promptDlg('Text', '', 'z. B. Whg. Müller, Gasabsperrung').then(t => { if (t) commit(() => F().items.push({ id: uid(), type: 'text', x: w[0], y: w[1], text: t, size: 0.45 })); });
       if (tool === 'symbol' && placingSym) return commit(() => F().items.push({ id: uid(), type: 'symbol', sym: placingSym, x: w[0], y: w[1], size: 1.2, label: '' }));
@@ -905,12 +928,14 @@ function floorMenu() {
     <button class="list-btn" data-act="dup">Duplizieren (darüber)</button>
     <button class="list-btn" data-act="up" ${i === S.e.floors.length - 1 ? 'disabled' : ''}>Nach oben verschieben</button>
     <button class="list-btn" data-act="down" ${i === 0 ? 'disabled' : ''}>Nach unten verschieben</button>
+    ${BG(cur) ? '<button class="list-btn" data-act="bg">Feuerwehrplan anpassen…</button>' : ''}
     <button class="list-btn" data-act="clear">Inhalt leeren</button>
     <button class="list-btn danger" data-act="del" ${S.e.floors.length < 2 ? 'disabled' : ''}>Geschoss löschen</button></div>`;
   const sh = sheet({ title: 'Geschoss ' + cur.name, body });
   sh.body.addEventListener('click', async e => {
     const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
     sh.close();
+    if (a === 'bg') bgDlg();
     if (a === 'rename') { const n = await promptDlg('Geschoss umbenennen', cur.name); if (n) commit(() => { F().name = n; }); }
     if (a === 'dup') {
       const c = JSON.parse(JSON.stringify(cur)); c.id = uid(); c.name = suggestName(cur.name, 1);
@@ -921,7 +946,7 @@ function floorMenu() {
     if (a === 'up' || a === 'down') commit(ev => { const j = i + (a === 'up' ? 1 : -1); [ev.floors[i], ev.floors[j]] = [ev.floors[j], ev.floors[i]]; });
     if (a === 'clear' && await confirmDlg(`Inhalt von ${cur.name} wirklich leeren?`, 'Leeren', true)) commit(() => { const f = F(); f.walls = []; f.openings = []; f.items = []; f.sketch = []; });
     if (a === 'del' && await confirmDlg(`Geschoss ${cur.name} löschen?`, 'Löschen', true)) {
-      commit(ev => { ev.floors = ev.floors.filter(f => f.id !== cur.id); });
+      commit(ev => { ev.floors = ev.floors.filter(f => f.id !== cur.id); if (ev.floorBg) delete ev.floorBg[cur.id]; });
       floorId = S.e.floors[Math.max(0, i - 1)].id; render();
     }
   });
@@ -1005,11 +1030,82 @@ function compassDlg() {
 
 // ---------------------------------------------------------------- Räume
 const ROOM_NAMES = ['Flur', 'Treppenraum', 'Wohnen', 'Küche', 'Schlafen', 'Kind', 'Bad', 'WC', 'Abstellraum', 'Büro', 'Keller', 'Heizung', 'Technik', 'Garage', 'Lager'];
-function roomDlg(it, w) {
+// ---------------------------------------------------------------- Feuerwehrplan als Grundriss-Hintergrund
+window.addEventListener('lk:floorbg', ev => {
+  const d = ev.detail; if (!S.e) return;
+  const fls = S.e.floors, guess = d.floorName && fls.find(f => f.name.toUpperCase() === d.floorName.toUpperCase());
+  const body = document.createElement('form'); body.className = 'form';
+  body.innerHTML = `<label>Geschoss<select class="input" name="fl">${fls.slice().reverse().map(f => `<option value="${f.id}" ${(guess ? guess.id === f.id : f.id === F()?.id) ? 'selected' : ''}>${esc(f.name)}${BG(f) ? ' (hat schon einen Plan)' : ''}</option>`).join('')}<option value="new">Neues Geschoss…</option></select></label>
+    <label class="newfl" hidden>Name des neuen Geschosses<input class="input" name="nn" value="${esc(d.floorName || suggestName(F()?.name || 'EG', 1))}"></label>
+    <label>Maßstab des Plans<div class="row"><span style="align-self:center;font-weight:700">1 :</span><input class="input" name="sc" type="number" min="10" max="5000" step="1" value="${d.scale || 200}"></div></label>
+    <div class="hint">${d.scale ? 'Maßstab aus dem Plan gelesen.' : 'Kein Maßstab im Plan gefunden – Übersichtspläne meist 1:200 bis 1:500.'} Später genau einmessen: Geschoss antippen › „Feuerwehrplan anpassen“ › „Mit bekannter Strecke einmessen“.</div>`;
+  body.addEventListener('change', e => { if (e.target.name === 'fl') body.querySelector('.newfl').hidden = e.target.value !== 'new'; });
+  sheet({ title: 'Auf Grundriss legen', body, buttons: [{ label: 'Abbrechen' }, { label: 'Übernehmen', cls: 'primary', onClick: () => {
+    const f = new FormData(body), sc = Math.max(10, +f.get('sc') || 200);
+    let fid = f.get('fl'), nf = null;
+    if (fid === 'new') { nf = blankFloor(String(f.get('nn')).trim() || 'Geschoss'); fid = nf.id; }
+    const tgt = nf || fls.find(x => x.id === fid), cb = contentBounds(tgt);
+    const w = d.wPt * PT_M * sc, h = d.hPt * PT_M * sc;
+    const x = cb ? (cb[0] + cb[2]) / 2 - w / 2 : 0, y = cb ? (cb[1] + cb[3]) / 2 - h / 2 : 0;
+    commit(e => {
+      if (nf) e.floors.splice(e.floors.indexOf(e.floors.find(z => z.id === F()?.id)) + 1, 0, nf);
+      e.floorBg ||= {}; e.floorBg[fid] = { src: d.src, wPt: d.wPt, hPt: d.hPt, scale: sc, x: f3(x), y: f3(y), w: f3(w), h: f3(h), op: 0.7, name: d.name, plan: d.plan, page: d.page };
+      e.objPlan = d.plan;
+    });
+    floorId = fid;
+    window.dispatchEvent(new CustomEvent('lk:mode', { detail: 'floor' }));
+    setTimeout(() => { fit(); render(); }, 80);
+    toast('Plan liegt im Grundriss. Räume: Werkzeug „Raum“, Rechteck über den Raum ziehen – dann „Durchsucht“ antippen.', 6000);
+  } }] });
+});
+
+function bgDlg() {
+  const fl = F(), bg = BG(fl); if (!bg) return;
+  const body = document.createElement('form'); body.className = 'form';
+  body.innerHTML = `<div class="hint">${esc(bg.name || 'Feuerwehrplan')}</div>
+    <label>Deckkraft<input type="range" name="op" min="0.15" max="1" step="0.05" value="${bg.op ?? 0.7}"></label>
+    <label>Maßstab<div class="row"><span style="align-self:center;font-weight:700">1 :</span><input class="input" name="sc" type="number" min="10" max="5000" step="1" value="${Math.round(bg.scale)}"></div></label>
+    <div class="list">
+      <button type="button" class="list-btn" data-act="calib">Mit bekannter Strecke einmessen</button>
+      <button type="button" class="list-btn" data-act="move">Plan verschieben</button>
+      <button type="button" class="list-btn danger" data-act="del">Plan aus dem Grundriss entfernen</button></div>`;
+  let snap = false;
+  body.addEventListener('input', e => {
+    if (e.target.name !== 'op') return;
+    if (!snap) { snapshot(); snap = true; }
+    BG(F()).op = +e.target.value; render();
+  });
+  const sh = sheet({ title: 'Feuerwehrplan anpassen', body, buttons: [{ label: 'Fertig', cls: 'primary', onClick: () => {
+    const sc = +new FormData(body).get('sc');
+    if (sc && Math.abs(sc - bg.scale) > 0.5) commit(e => { const b = e.floorBg[fl.id], k = sc / b.scale; Object.assign(b, { scale: sc, w: f3(b.w * k), h: f3(b.h * k) }); });
+    else if (snap) { persist(); emit(); }
+  } }] });
+  body.addEventListener('click', async e => {
+    const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+    if (snap) { persist(); emit(); snap = false; }
+    sh.close();
+    if (a === 'calib') setTool('calib');
+    if (a === 'move') setTool('bgmove');
+    if (a === 'del' && await confirmDlg('Plan aus diesem Geschoss entfernen? Räume und Zeichnungen bleiben.', 'Entfernen', true)) commit(ev => { delete ev.floorBg[fl.id]; });
+  });
+}
+
+async function calibrate(a, b) {
+  const L = dist(a, b);
+  const v = await promptDlg(`Gezogene Strecke: ${L.toFixed(2).replace('.', ',')} m im aktuellen Maßstab. Wie lang ist sie wirklich (m)?`, '', 'z. B. 42,5');
+  const real = parseFloat(String(v || '').replace(',', '.'));
+  setTool('hand');
+  if (!(real > 0)) return;
+  const k = real / L;
+  commit(e => { const bg = e.floorBg[F().id]; Object.assign(bg, { x: f3(a[0] + (bg.x - a[0]) * k), y: f3(a[1] + (bg.y - a[1]) * k), w: f3(bg.w * k), h: f3(bg.h * k), scale: +(bg.scale * k).toFixed(1) }); });
+  toast(`Plan eingemessen (Maßstab ca. 1:${Math.round(BG(F()).scale)})`);
+}
+
+function roomDlg(it, w, poly) {
   const fl = F();
   const nr = it ? it.nr : nextRoomNr(S.e, fl);
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
-  const a = it ? roomArea(fl, it) : (w ? roomArea(fl, { x: w[0], y: w[1] }) : null);
+  const a = it ? roomArea(fl, it) : (w ? roomArea(fl, { x: w[0], y: w[1], poly }) : null);
   body.innerHTML = `<div class="row"><label style="flex:0 0 120px">Nummer<input class="input" name="nr" value="${esc(nr)}" autocomplete="off"></label>
       <label style="flex:1">Name<input class="input" name="name" value="${esc(it?.name || '')}" placeholder="optional, z. B. Küche" autocomplete="off"></label></div>
     ${it ? `<label>Durchsuchung<div class="seg-row">${SEARCH.map(x => `<label class="seg-btn ${x.n === (it.search?.n || 0) ? 'on' : ''}"><input type="radio" name="search" value="${x.n}" ${x.n === (it.search?.n || 0) ? 'checked' : ''}>${x.name}</label>`).join('')}</div></label>` : ''}
@@ -1023,7 +1119,7 @@ function roomDlg(it, w) {
     if (fl.items.some(x => x.type === 'room' && x.nr === n && x.id !== it?.id)) { toast(`Nummer ${n} gibt es in ${fl.name} schon`); return false; }
     commit(() => {
       if (it) { const x = F().items.find(y => y.id === it.id); if (x) { x.nr = n; x.name = name; } }
-      else F().items.push({ id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: n, name, size: 0.45 });
+      else F().items.push({ id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: n, name, size: poly ? f3(clamp(Math.min(poly[2][0] - poly[0][0], poly[2][1] - poly[0][1]) / 7, 0.45, 4)) : 0.45, ...(poly ? { poly } : {}) });
     });
   };
   sheet({ title: it ? `Raum ${it.nr}` : 'Neuer Raum', body, onOpen: api => setTimeout(() => api.body.querySelector('[name=name]').focus(), 60), buttons: [

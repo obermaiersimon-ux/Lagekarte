@@ -4,7 +4,7 @@ import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
 import { recordDlg } from './record.js';
 import { sectionsOf, editSection } from './kraefte.js';
 import { windBadge } from './wetter.js';
-import { plans, planHint, openViewer } from './plaene.js';
+import { plans, objCardHTML, bindObjCard, openViewer } from './plaene.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { detectRoof } from './detect.js';
@@ -94,17 +94,7 @@ function init() {
   locLayer = L.layerGroup().addTo(map);
   planLayer = L.layerGroup().addTo(map);
   window.addEventListener('lk:plans', () => { if (S.e) render(); });
-  // Feuerwehrplan als Kartenbild übernehmen (aus dem Plan-Betrachter)
-  window.addEventListener('lk:overlay', ev => {
-    const d = ev.detail; if (!S.e) return;
-    if (document.body.dataset.mode !== 'map') window.dispatchEvent(new CustomEvent('lk:mode', { detail: 'map' }));
-    setTimeout(() => {
-      if (d.at) map.setView(d.at, Math.max(map.getZoom(), 18), { animate: false });
-      commit(e => { e.map.image = { src: d.src, w: d.w, h: d.h, bounds: fitBoundsFor(d.w, d.h), opacity: 0.75, name: d.name }; });
-      toast('Plan liegt auf der Karte. Feinjustieren: Karte zoomen/verschieben, dann Kartenansicht › „An Ausschnitt anpassen“; Deckkraft dort einstellbar.', 6000);
-    }, 300);
-  });
-  $('#planHint').addEventListener('click', e => { const id = e.target.closest('[data-plan]')?.dataset.plan; if (id) openViewer(id); });
+  bindObjCard($('#planHint'));
   map.on('moveend', () => {
     if (!S.e) return;
     const c = map.getCenter();
@@ -333,7 +323,7 @@ export function render() {
     L.marker(p.ll, { icon: L.divIcon({ className: 'fwp-icon', iconSize: [34, 24], iconAnchor: [17, 12], html: `<div class="fwp" title="${esc(p.name)}">FwP</div>` }), keyboard: false, zIndexOffset: -100 })
       .on('click', () => openViewer(p.id)).addTo(planLayer);
   }
-  $('#planHint').innerHTML = presenting() ? '' : planHint();
+  $('#planHint').innerHTML = objCardHTML();
   const wb = $('#windBox');
   if (wb) wb.innerHTML = windBadge(S.e.weather);
   renderLog();

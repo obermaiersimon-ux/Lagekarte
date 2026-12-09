@@ -468,7 +468,8 @@ body[data-mode=present] .map-cap { display: block; }
 .pv-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
 .fwp-icon { background: none; border: 0; }
 .fwp { background: #fff; color: #e30613; border: 2.5px solid #e30613; border-radius: 4px; font: 800 12px/18px Helvetica, Arial, sans-serif; text-align: center; width: 34px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
-.plan-hint-box { position: absolute; bottom: calc(var(--sab) + 14px); left: 50%; transform: translateX(-50%); z-index: 790; }
+.plan-hint-box { position: absolute; top: 14px; left: 104px; z-index: 810; }
+body[data-mode=present] .plan-hint-box:not(.placed) { left: 14px; top: 56px; }
 .plan-hint-box:empty { display: none; }
 .plan-hint { display: flex; align-items: center; gap: 8px; border: 0; background: #fff; border-radius: 20px; padding: 6px 14px 6px 6px; box-shadow: var(--shadow); font-size: 14px; }
 .plan-hint .fwp { width: auto; padding: 0 5px; }
@@ -477,3 +478,14 @@ body[data-mode=present] .map-cap { display: block; }
 .pv-tabs button { border: 0; border-radius: 14px; padding: 6px 12px; background: rgba(255,255,255,.12); color: #fff; font-weight: 600; white-space: nowrap; }
 .pv-tabs button.on { background: #fff; color: #1b1d21; }
 .pv-busy[hidden] { display: none; }
+/* Objektinfo-Karte auf der Lagekarte (verschiebbar) */
+.obj-card { width: 300px; max-width: calc(100vw - 40px); background: #fff; border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; font-size: 13px; }
+.oc-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; background: #1b1d21; color: #fff; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.oc-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.oc-btn { border: 0; background: rgba(255,255,255,.14); color: #fff; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; flex: none; }
+.obj-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding: 10px 12px 4px; }
+.obj-card dt { font-weight: 700; color: #4b5563; }
+.obj-card dd { margin: 0; }
+.oc-foot { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: center; }
+.oc-sel { flex: 1; min-width: 0; height: 34px; padding: 4px 8px; font-size: 13px; }
+body[data-mode=present] .oc-btn, body[data-mode=present] .oc-foot { display: none; }

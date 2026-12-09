@@ -104,7 +104,15 @@ export function outerWallIds(fl) {
 
 // Raumbereich: von der Raum-Beschriftung aus bis zu den Wänden fluten.
 // Ergebnis: Netto-Fläche (≈ Wandinnenseite), Zellmenge und SVG-Pfad zum Einfärben.
+// Raum als gezeichnetes Rechteck/Vieleck (z. B. auf einem Feuerwehrplan ohne Wände): it.poly
+const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+function polyRegion(it) {
+  const P = it.poly; let a = 0;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += (P[j][0] + P[i][0]) * (P[j][1] - P[i][1]);
+  return { area: Math.abs(a / 2), seen: null, path: 'M' + P.map(q => `${+q[0].toFixed(2)} ${+q[1].toFixed(2)}`).join('L') + 'Z' };
+}
 export function roomRegion(fl, it) {
+  if (it.poly?.length > 2) return polyRegion(it);
   const g = grid(fl); if (!g) return null;
   const k = `${it.x.toFixed(2)},${it.y.toFixed(2)}`;
   if (g.areas.has(k)) return g.areas.get(k);
@@ -155,9 +163,10 @@ export function roomRegion(fl, it) {
 export const roomArea = (fl, it) => roomRegion(fl, it)?.area ?? null;
 // Welcher Raum liegt an dieser Stelle?
 export function roomAt(fl, x, y) {
+  for (const it of fl.items) if (it.type === 'room' && it.poly?.length > 2 && inPoly(x, y, it.poly)) return it;
   const g = grid(fl); if (!g) return null;
   const i = cell(g, x, y); if (i < 0) return null;
-  for (const it of fl.items) if (it.type === 'room') { const r = roomRegion(fl, it); if (r && r.seen[i]) return it; }
+  for (const it of fl.items) if (it.type === 'room' && !it.poly) { const r = roomRegion(fl, it); if (r && r.seen[i]) return it; }
   return null;
 }
 // Durchsuchung: 0 = nicht, 1 = einmal, 2 = zweimal durchsucht

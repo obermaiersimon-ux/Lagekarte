@@ -1,6 +1,6 @@
 // Feuerwehrpläne: Objektbibliothek der Einheit (PDF nach DIN 14095 oder Bilder), offline in IndexedDB.
 // Betrachter mit Zoom, FwP-Zeichen auf der Lagekarte, Hinweis bei Einsätzen in der Nähe, Übersichtsplan als Kartenbild.
-import { S } from './state.js';
+import { S, commit, prefs, savePrefs } from './state.js';
 import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload } from './util.js';
 import { attachGestures } from './gestures.js';
 
@@ -275,7 +275,7 @@ export async function openViewer(id, pageNo = 1) {
   v.innerHTML = `<header><button class="icon-btn" data-a="close" aria-label="Schließen">✕</button>
       <div class="pv-title"><b>${esc(p.name)}</b><span>${esc(p.adresse || '')}</span></div>
       <div class="pv-pages"><button class="btn small" data-a="prev">◀</button><span></span><button class="btn small" data-a="next">▶</button></div>
-      ${S.e ? `<button class="btn small" data-a="overlay">${p.overview ? 'Übersichtsplan auf Lagekarte' : 'Auf Lagekarte legen'}</button>` : ''}</header>
+      ${S.e ? '<button class="btn small" data-a="floor">Auf Grundriss legen</button>' : ''}</header>
     ${p.titles?.length > 1 ? `<div class="pv-tabs">${p.titles.map((t, k) => `<button data-pg="${k + 1}">${esc(t)}</button>`).join('')}</div>` : ''}
     ${facts.length ? `<div class="pv-facts">${facts.map(([k, val]) => `<span><b>${k}:</b> ${esc(val)}</span>`).join('')}</div>` : ''}
     <div class="pv-stage"><canvas></canvas><div class="pv-busy">Plan wird geladen…</div></div>`;
@@ -316,11 +316,20 @@ export async function openViewer(id, pageNo = 1) {
     if (a === 'close') v.remove();
     if (a === 'prev' && page > 1) { page--; show(); }
     if (a === 'next' && page < p.pages) { page++; show(); }
-    if (a === 'overlay') {
-      toast('Plan wird auf die Karte gelegt…');
-      const pgo = p.overview || page, c = await renderPage(p, pgo, 2000);
-      window.dispatchEvent(new CustomEvent('lk:overlay', { detail: { src: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height, name: `${p.name} (S. ${pgo})`, at: p.ll } }));
-      v.remove();
+    if (a === 'floor') {
+      // aktuelle Seite, wenn sie ein Plan ist – sonst der Übersichtsplan
+      const t = p.titles?.[page - 1] || '', pg = /Geschoss|Übersicht|Sonder|Seite/.test(t) ? page : (p.overview || page);
+      toast('Plan wird vorbereitet…');
+      try {
+        const doc = await openDoc(p), pdfPage = await doc.getPage(pg), vp = pdfPage.getViewport({ scale: 1 });
+        const txt = (await pdfPage.getTextContent()).items.map(i => i.str).join(' ');
+        const m = txt.match(/(?:M|Maßstab|Massstab)\.?\s*1\s*:\s*(\d{2,4})/i) || txt.match(/\b1\s*:\s*(50|100|200|250|500|1000)\b/);
+        const c = await renderPage(p, pg, 2000);
+        const floorName = (p.titles?.[pg - 1] || '').match(/Geschossplan (.+)/)?.[1] || '';
+        window.dispatchEvent(new CustomEvent('lk:floorbg', { detail: { src: c.toDataURL('image/jpeg', 0.72), wPt: vp.width, hPt: vp.height,
+          name: `${p.name} – ${p.titles?.[pg - 1] || 'Seite ' + pg}`, plan: p.id, page: pg, scale: m ? +m[1] : null, floorName } }));
+        v.remove();
+      } catch (err) { toast('Seite konnte nicht übernommen werden: ' + err.message, 4000); }
     }
   });
   window.addEventListener('resize', fit, { once: true });
@@ -328,6 +337,51 @@ export async function openViewer(id, pageNo = 1) {
 }
 
 // ---------------------------------------------------------------- Hinweise für Karte und Startmenü
+// Objektinfo-Karte auf der Lagekarte: verknüpfter Plan (e.objPlan) oder nächster Plan im Umkreis
+export function objPlan(e = S.e) {
+  return (e?.objPlan && plans().find(p => p.id === e.objPlan)) || nearPlans(e)[0] || null;
+}
+const hiddenCards = new Set();
+export function objCardHTML(e = S.e) {
+  const p = objPlan(e); if (!p) return '';
+  const key = e.id + ':' + p.id;
+  if (hiddenCards.has(key)) return `<button class="plan-hint" data-a="show"><span class="fwp">FwP</span><span>Objektinfo: <b>${esc(p.name)}</b></span></button>`;
+  const i = p.info || {}, small = prefs.objCardSmall;
+  const rows = [['Adresse', p.adresse], ['BMA', i.bma], ['FSD', i.fsd], ['Zufahrt', i.zufahrt], ['Kontakt', i.kontakt], ['Hinweis', i.notiz]].filter(x => x[1]);
+  const others = nearPlans(e).filter(x => x.id !== p.id);
+  return `<div class="obj-card ${small ? 'small' : ''}">
+    <div class="oc-head" data-drag><span class="fwp">FwP</span><b>${esc(p.name)}</b>
+      <button class="oc-btn" data-a="small" aria-label="${small ? 'Aufklappen' : 'Zuklappen'}">${small ? '▾' : '▴'}</button><button class="oc-btn" data-a="hide" aria-label="Ausblenden">✕</button></div>
+    ${small ? '' : `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <div class="oc-foot"><button class="btn small" data-a="open">Plan öffnen</button>${others.length ? `<select class="input oc-sel" data-a="pick"><option value="">Anderes Objekt…</option>${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select>` : ''}</div>`}
+  </div>`;
+}
+export function bindObjCard(box) {
+  const place = () => { const c = prefs.objCard; if (c) { box.style.left = c.x + 'px'; box.style.top = c.y + 'px'; box.classList.add('placed'); } };
+  place();
+  box.addEventListener('click', e => {
+    const a = e.target.closest('[data-a]')?.dataset.a, p = objPlan(); if (!a || !p) return;
+    if (a === 'open') openViewer(p.id, p.overview || 1);
+    if (a === 'hide') hiddenCards.add(S.e.id + ':' + p.id);
+    if (a === 'show') hiddenCards.delete(S.e.id + ':' + p.id);
+    if (a === 'small') { prefs.objCardSmall = !prefs.objCardSmall; savePrefs(); }
+    if (a !== 'pick') box.innerHTML = objCardHTML();
+  });
+  box.addEventListener('change', e => { if (e.target.dataset.a === 'pick' && e.target.value) { const id = e.target.value; commit(ev => { ev.objPlan = id; }); } });
+  // Verschieben am Kopf
+  box.addEventListener('pointerdown', e => {
+    if (!e.target.closest('[data-drag]') || e.target.closest('button')) return;
+    const par = box.offsetParent.getBoundingClientRect(), r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    box.setPointerCapture(e.pointerId); e.preventDefault();
+    const mv = ev => {
+      const x = Math.max(0, Math.min(par.width - r.width, ev.clientX - par.left - dx)), y = Math.max(0, Math.min(par.height - 40, ev.clientY - par.top - dy));
+      prefs.objCard = { x: Math.round(x), y: Math.round(y) }; place();
+    };
+    const up = () => { box.removeEventListener('pointermove', mv); savePrefs(); };
+    box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up, { once: true }); box.addEventListener('pointercancel', up, { once: true });
+  });
+}
+
 export function planHint(e = S.e) {
   const near = nearPlans(e);
   if (!near.length) return '';
