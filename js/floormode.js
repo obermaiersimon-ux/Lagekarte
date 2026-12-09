@@ -4,6 +4,7 @@ import { symbolSVG, symbolInner, symbolById } from './symbols.js';
 import { ICON } from './icons.js';
 import { attachGestures } from './gestures.js';
 import { openPalette, wireRadios } from './mapmode.js';
+import { detectRoom } from './planrooms.js';
 import { outerWallIds, roomArea, roomRegion, roomAt, nextRoomNr, listRooms, roomLabel, SEARCH } from './rooms.js';
 import {
   $, $$, uid, esc, rdp, segDist, segProj, pathLen, dist, clamp, sheet, promptDlg, confirmDlg, toast,
@@ -421,7 +422,7 @@ function bindGestures() {
           const x0 = f3(Math.min(a[0], w[0])), y0 = f3(Math.min(a[1], w[1])), x1 = f3(Math.max(a[0], w[0])), y1 = f3(Math.max(a[1], w[1]));
           return roomDlg(null, [(x0 + x1) / 2, (y0 + y1) / 2], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
         }
-        if (isTap) return roomDlg(null, w);
+        if (isTap) return planRoomAt(w).then(poly => roomDlg(null, w, poly || undefined));
         return;
       }
       if (preview) {
@@ -435,7 +436,10 @@ function bindGestures() {
       if (!isTap) return;
       if (tool === 'door' || tool === 'window') return addOpening(w, tool);
       if (tool === 'stairs') return commit(() => F().items.push({ id: uid(), type: 'stairs', x: snapG(w[0]), y: snapG(w[1]), w: 1.2, l: 3, rot: 0 }));
-      if (tool === 'search') { const rm = roomAt(F(), w[0], w[1]) || (hitTest(w)?.it?.type === 'room' ? hitTest(w).it : null); if (!rm) return toast('Hier ist kein nummerierter Raum – zuerst mit „Raum“ anlegen'); return setSearch(rm, ((rm.search?.n || 0) + 1) % 3); }
+      if (tool === 'search') { const rm = roomAt(F(), w[0], w[1]) || (hitTest(w)?.it?.type === 'room' ? hitTest(w).it : null); if (rm) return setSearch(rm, ((rm.search?.n || 0) + 1) % 3);
+        if (!BG(F())) return toast('Hier ist kein nummerierter Raum – zuerst mit „Raum“ anlegen');
+        // auf dem Feuerwehrplan: Raum erkennen, automatisch nummerieren und als 1× durchsucht markieren
+        return planRoomAt(w, true).then(poly => { if (!poly) return; const it = { id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: nextRoomNr(S.e, F()), name: '', size: roomSize(poly), poly }; commit(() => F().items.push(it)); setSearch(F().items.find(x => x.id === it.id), 1); }); }
       if (tool === 'text') return promptDlg('Text', '', 'z. B. Whg. Müller, Gasabsperrung').then(t => { if (t) commit(() => F().items.push({ id: uid(), type: 'text', x: w[0], y: w[1], text: t, size: 0.45 })); });
       if (tool === 'symbol' && placingSym) return commit(() => F().items.push({ id: uid(), type: 'symbol', sym: placingSym, x: w[0], y: w[1], size: 1.2, label: '' }));
     },
@@ -1101,6 +1105,16 @@ async function calibrate(a, b) {
   toast(`Plan eingemessen (Maßstab ca. 1:${Math.round(BG(F()).scale)})`);
 }
 
+const roomSize = poly => { const xs = poly.map(q => q[0]), ys = poly.map(q => q[1]); return f3(clamp(Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 7, 0.45, 4)); };
+// Raum auf dem Plan-Hintergrund erkennen (nur wenn dort kein Raum aus Wänden entsteht)
+async function planRoomAt(w, loud = false) {
+  const fl = F(), bg = BG(fl); if (!bg) return null;
+  if (fl.walls.length && roomArea(fl, { x: w[0], y: w[1] })) return null;
+  const r = await detectRoom(bg, w[0], w[1]).catch(err => ({ error: err.message }));
+  if (r.error) { toast(r.error, 4500); return null; }
+  return r.poly;
+}
+
 function roomDlg(it, w, poly) {
   const fl = F();
   const nr = it ? it.nr : nextRoomNr(S.e, fl);
@@ -1119,7 +1133,7 @@ function roomDlg(it, w, poly) {
     if (fl.items.some(x => x.type === 'room' && x.nr === n && x.id !== it?.id)) { toast(`Nummer ${n} gibt es in ${fl.name} schon`); return false; }
     commit(() => {
       if (it) { const x = F().items.find(y => y.id === it.id); if (x) { x.nr = n; x.name = name; } }
-      else F().items.push({ id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: n, name, size: poly ? f3(clamp(Math.min(poly[2][0] - poly[0][0], poly[2][1] - poly[0][1]) / 7, 0.45, 4)) : 0.45, ...(poly ? { poly } : {}) });
+      else F().items.push({ id: uid(), type: 'room', x: f3(w[0]), y: f3(w[1]), nr: n, name, size: poly ? roomSize(poly) : 0.45, ...(poly ? { poly } : {}) });
     });
   };
   sheet({ title: it ? `Raum ${it.nr}` : 'Neuer Raum', body, onOpen: api => setTimeout(() => api.body.querySelector('[name=name]').focus(), 60), buttons: [
