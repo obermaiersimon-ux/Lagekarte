@@ -282,7 +282,7 @@ function closedDlg(fresh = false) {
     <div class="hint">${fresh ? 'Das Einsatztagebuch mit Lagekarte, Grundriss, Funkskizze, Stärkemeldung und Wetter ist erstellt. Ist OneDrive eingerichtet, lädt die Doku den Einsatzordner automatisch hoch.' : `Abgeschlossen am ${fmtDateTime(S.e.closed)}.`} Zusätzlich kannst du die Daten hier aufs Gerät speichern:</div>
     <div class="list">
       <button class="list-btn" data-a="zip">Einsatzordner als ZIP speichern (Tagebuch-PDF, Fotos, Protokolle)</button>
-      <button class="list-btn" data-a="json">Lagekarte-Datei sichern (zum späteren Öffnen/Teilen)</button>
+      <button class="list-btn" data-a="json">Einsatzdatei sichern (zum späteren Öffnen/Teilen)</button>
       ${forAll ? '<button class="list-btn danger" data-a="end">Einsatz für alle Tablets beenden</button>' : ''}
     </div>`, buttons: [{ label: 'Fertig', cls: 'primary' }] });
   sh.body.addEventListener('click', ev => {
@@ -563,7 +563,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '36';
+export const APP_VERSION = '37';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;

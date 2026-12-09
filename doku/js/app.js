@@ -575,7 +575,7 @@
 
   /* ---------- Start ---------- */
   // Offline-Fähigkeit übernimmt der Service Worker der Lagekarte (eine gemeinsame App)
-  if (!LK) { const b = document.createElement('a'); b.className = 'btn'; b.href = '../'; b.textContent = '‹ Lagekarte'; document.querySelector('header.top').prepend(b); }
+  if (!LK) { const b = document.createElement('a'); b.className = 'btn'; b.href = '../'; b.textContent = '‹ Führungsassistent'; document.querySelector('header.top').prepend(b); }
   else document.body.classList.add('in-lk');
   (async () => {
     pending = Cloud.takeRedirect();

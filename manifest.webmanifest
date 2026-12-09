@@ -1,7 +1,7 @@
 {
-  "name": "Lagekarte",
-  "short_name": "Lagekarte",
-  "description": "Lagekarten mit Satellitenbild und Grundrisse für den Einsatz",
+  "name": "Führungsassistent",
+  "short_name": "Führungsassistent",
+  "description": "Führungsassistent (FA): Lagekarte, Grundrisse, Kräfte, Funkskizze und Einsatzdokumentation",
   "lang": "de",
   "start_url": "./",
   "scope": "./",
