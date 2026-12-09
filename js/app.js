@@ -58,21 +58,29 @@ $('#newBtn').addEventListener('click', async () => {
   const body = `<form class="form">
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
-    <details class="fax-box"><summary>Alarmfax einlesen (optional)</summary>
-      <p class="hint">Ins Feld tippen › „Text scannen“ › Kamera aufs Fax › „Einfügen“. Der Text wird nur auf diesem iPad ausgewertet und nicht gespeichert.</p>
-      <textarea class="input" name="fax" rows="4" placeholder="Faxtext hier scannen oder einfügen…" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
-      <button type="button" class="btn small" data-a="fax">Daten übernehmen</button> <span class="hint fax-st"></span></details>
+    <details class="fax-box" open><summary>Alarmfax einlesen (optional)</summary>
+      <p class="hint"><b>Weg A:</b> Ins Feld tippen, nochmal tippen › „Text scannen“ › Kamera aufs Fax › „Einfügen“.<br><b>Weg B:</b> „Fax fotografieren“ › im Foto lange auf den Text drücken › „Alles auswählen“ › „Kopieren“ › im Feld „Einfügen“. Text und Foto werden nicht gespeichert.</p>
+      <textarea class="input" name="fax" rows="4" placeholder="Faxtext hier scannen oder einfügen…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="row"><button type="button" class="btn small" data-a="fax">Daten übernehmen</button><label class="btn small">Fax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><span class="hint fax-st"></span></div>
+      <img class="fax-img" alt="Alarmfax – lange auf den Text drücken zum Kopieren" hidden></details>
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
     onOpen: api => {
-      setTimeout(() => api.body.querySelector('input').focus(), 60);
+      // Fax-Foto nur zur Anzeige (Live Text), wird nicht gespeichert
+      let faxUrl = null;
+      const img = api.body.querySelector('.fax-img');
+      const clearImg = () => { if (faxUrl) URL.revokeObjectURL(faxUrl); faxUrl = null; img.removeAttribute('src'); img.hidden = true; };
+      api.body.querySelector('[data-a=faxcam]').addEventListener('change', ev => { const fl = ev.target.files[0]; ev.target.value = ''; if (!fl) return; clearImg(); faxUrl = URL.createObjectURL(fl); img.src = faxUrl; img.hidden = false; });
+      // nach dem Einfügen automatisch auswerten
+      api.body.querySelector('[name=fax]').addEventListener('input', ev => { if (ev.target.value.length > 60 && /EINSATZ|STRA|STICHWORT|SCHLAGWORT/i.test(ev.target.value)) setTimeout(() => api.body.querySelector('[data-a=fax]').click(), 150); });
       api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
-        const ta = api.body.querySelector('[name=fax]'), r = window.parseFax ? window.parseFax(ta.value) : null;
+        const ta = api.body.querySelector('[name=fax]'); if (!ta.value.trim()) return;
+        const r = window.parseFax ? window.parseFax(ta.value) : null;
         const n = r ? Object.values(r).filter(Boolean).length : 0;
         api.body.querySelector('.fax-st').textContent = n ? `${n} Angaben erkannt – bitte prüfen` : 'Nichts erkannt – bitte erneut scannen';
         if (!n) return;
-        fax = r; ta.value = '';
+        fax = r; ta.value = ''; clearImg();
         const fm = api.body.querySelector('form');
         const sw = String(r.schlagwort || '').replace(/^#?[A-Z]{1,3}\d{3,5}#/, '').replace(/#/g, ' ').trim();
         fm.elements.title.value = [r.stichwort, sw].filter(Boolean).join(' – ') || fm.elements.title.value;
@@ -463,7 +471,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '31';
+export const APP_VERSION = '32';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
