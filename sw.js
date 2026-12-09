@@ -1,8 +1,8 @@
 // Lagekarte Service Worker: App offline + Kartenkacheln zwischenspeichern
-const VERSION = 'lk-v32';
+const VERSION = 'lk-v33';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/state.js', 'js/util.js', 'js/symbols.js', 'js/icons.js', 'js/gestures.js', 'js/mapmode.js', 'js/floormode.js', 'js/detect.js', 'js/sync.js', 'js/unit.js', 'js/rooms.js', 'js/planrooms.js', 'js/record.js', 'js/kraefte.js', 'js/wetter.js', 'js/plaene.js', 'vendor/supabase/supabase.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
+  'js/app.js', 'js/state.js', 'js/util.js', 'js/symbols.js', 'js/icons.js', 'js/gestures.js', 'js/mapmode.js', 'js/floormode.js', 'js/detect.js', 'js/sync.js', 'js/unit.js', 'js/rooms.js', 'js/planrooms.js', 'js/faxocr.js', 'js/record.js', 'js/kraefte.js', 'js/wetter.js', 'js/plaene.js', 'vendor/supabase/supabase.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   // Einsatzdoku (eingebettet)

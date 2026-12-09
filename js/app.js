@@ -10,6 +10,7 @@ import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
+import { parseAlarmFax, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName, uid } from './util.js';
 // Formulare werden nie abgeschickt (Enter in Feldern darf die Seite nicht neu laden)
 document.addEventListener('submit', e => e.preventDefault(), true);
@@ -58,33 +59,41 @@ $('#newBtn').addEventListener('click', async () => {
   const body = `<form class="form">
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
-    <details class="fax-box" open><summary>Alarmfax einlesen (optional)</summary>
-      <p class="hint"><b>Weg A:</b> Ins Feld tippen, nochmal tippen › „Text scannen“ › Kamera aufs Fax › „Einfügen“.<br><b>Weg B:</b> „Fax fotografieren“ › im Foto lange auf den Text drücken › „Alles auswählen“ › „Kopieren“ › im Feld „Einfügen“. Text und Foto werden nicht gespeichert.</p>
-      <textarea class="input" name="fax" rows="4" placeholder="Faxtext hier scannen oder einfügen…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-      <div class="row"><button type="button" class="btn small" data-a="fax">Daten übernehmen</button><label class="btn small">Fax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><span class="hint fax-st"></span></div>
-      <img class="fax-img" alt="Alarmfax – lange auf den Text drücken zum Kopieren" hidden></details>
+    <div class="fax-box">
+      <div class="row"><label class="btn fax-cam">📷 Alarmfax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><span class="hint fax-st">Wird auf dem iPad gelesen (offline), Foto wird nicht gespeichert.</span></div>
+      <dl class="fax-res" hidden></dl>
+      <details><summary class="hint">Faxtext stattdessen einfügen</summary>
+        <textarea class="input" name="fax" rows="4" placeholder="Faxtext einfügen…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button type="button" class="btn small" data-a="fax">Daten übernehmen</button></details></div>
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
     onOpen: api => {
-      // Fax-Foto nur zur Anzeige (Live Text), wird nicht gespeichert
-      let faxUrl = null;
-      const img = api.body.querySelector('.fax-img');
-      const clearImg = () => { if (faxUrl) URL.revokeObjectURL(faxUrl); faxUrl = null; img.removeAttribute('src'); img.hidden = true; };
-      api.body.querySelector('[data-a=faxcam]').addEventListener('change', ev => { const fl = ev.target.files[0]; ev.target.value = ''; if (!fl) return; clearImg(); faxUrl = URL.createObjectURL(fl); img.src = faxUrl; img.hidden = false; });
-      // nach dem Einfügen automatisch auswerten
-      api.body.querySelector('[name=fax]').addEventListener('input', ev => { if (ev.target.value.length > 60 && /EINSATZ|STRA|STICHWORT|SCHLAGWORT/i.test(ev.target.value)) setTimeout(() => api.body.querySelector('[data-a=fax]').click(), 150); });
-      api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
-        const ta = api.body.querySelector('[name=fax]'); if (!ta.value.trim()) return;
-        const r = window.parseFax ? window.parseFax(ta.value) : null;
+      const st = api.body.querySelector('.fax-st'), fm = api.body.querySelector('form');
+      warmUpFax();
+      const use = (r, how) => {
         const n = r ? Object.values(r).filter(Boolean).length : 0;
-        api.body.querySelector('.fax-st').textContent = n ? `${n} Angaben erkannt – bitte prüfen` : 'Nichts erkannt – bitte erneut scannen';
-        if (!n) return;
-        fax = r; ta.value = ''; clearImg();
-        const fm = api.body.querySelector('form');
+        if (n < 2) { st.textContent = how === 'foto' ? 'Fax nicht lesbar – bitte gerade, formatfüllend und ohne Schatten fotografieren.' : 'Nichts erkannt – bitte prüfen.'; return; }
+        fax = r;
         const sw = String(r.schlagwort || '').replace(/^#?[A-Z]{1,3}\d{3,5}#/, '').replace(/#/g, ' ').trim();
         fm.elements.title.value = [r.stichwort, sw].filter(Boolean).join(' – ') || fm.elements.title.value;
         fm.elements.ort.value = [r.strasse, r.ort].filter(Boolean).join(', ') || fm.elements.ort.value;
+        const rows = [['Einsatz-Nr.', r.nr], ['Schlagwort', sw], ['Objekt', r.objekt], ['Prio', r.prio], ['Einsatzmittel', r.einsatzmittel], ['Bemerkung', r.bemerkung]].filter(x => x[1]);
+        const dl = api.body.querySelector('.fax-res'); dl.hidden = false;
+        dl.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+        st.textContent = `${n} Angaben erkannt – bitte kurz prüfen`;
+      };
+      api.body.querySelector('[data-a=faxcam]').addEventListener('change', async ev => {
+        const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
+        st.textContent = 'Fax wird gelesen…';
+        try {
+          const text = await readFaxImage(file, m => { if (m.status === 'recognizing text') st.textContent = `Fax wird gelesen… ${Math.round(m.progress * 100)} %`; else if (/load/.test(m.status)) st.textContent = 'Texterkennung wird vorbereitet…'; });
+          use(bestFax(text), 'foto');
+        } catch (err) { st.textContent = 'Texterkennung fehlgeschlagen: ' + err.message; }
+      });
+      api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
+        const ta = api.body.querySelector('[name=fax]'); if (!ta.value.trim()) return;
+        use(bestFax(ta.value), 'text'); ta.value = '';
       });
     },
     buttons: [
@@ -184,12 +193,18 @@ function setMode(m) {
 }
 
 // ---------------------------------------------------------------- Alarmfax beim Einsatzstart
+// beide Leser probieren (Leitstellen-Layout und Doku-Leser), den mit mehr Treffern nehmen
+function bestFax(text) {
+  const a = parseAlarmFax(text), b = window.parseFax ? window.parseFax(text) : {};
+  const n = r => Object.values(r).filter(Boolean).length;
+  return n(a) >= 3 || n(a) >= n(b) ? a : { ...a, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v)) };
+}
 // Vollständige Faxdaten (inkl. Mitteiler) nur im Arbeitsspeicher, bis die Doku sie verschlüsselt übernimmt
 let pendingFax = null;
 const FUNK_TYP = [[/^10$/, 'KdoW'], [/^11$/, 'ELW 1'], [/^12$/, 'ELW 2'], [/^14$/, 'MTW'], [/^2\d$/, 'TLF 3000'], [/^3\d$/, 'DLK 23-12'], [/^4\d$/, 'LF 20'], [/^61$/, 'RW']];
 function applyFax(e, r) {
   pendingFax = { id: e.id, data: r };
-  e.alarm = { nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
+  e.alarm = { prio: r.prio || '', nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
   // Alarmierte Einsatzmittel landen als „Anfahrt“ im Pool der Funkskizze
   e.forces ||= [];
   for (const name of String(r.einsatzmittel || '').split(/\s*,\s*/).filter(Boolean)) {
@@ -471,7 +486,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '32';
+export const APP_VERSION = '33';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -500,6 +515,8 @@ $('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <
 $('#hardUpdate').addEventListener('click', e => { e.preventDefault(); hardUpdate(); });
 // Persistenten Speicher anfragen (Safari löscht sonst ggf. nach längerer Nichtnutzung)
 navigator.storage?.persist?.().catch(() => {});
+// Texterkennung fürs Alarmfax offline bereithalten (lädt einmalig ca. 5 MB)
+setTimeout(() => preloadFax(), 15000);
 
 showHome();
 // Schnittstelle für spätere Module (z. B. Atemschutzüberwachung, Messprotokoll): Räume als Variablen
@@ -507,6 +524,8 @@ window.Lagekarte = {
   rooms: () => (S.e ? listRooms(S.e, roomArea) : []),
   // Einsatzdaten für die Doku (ohne Mitteiler/Bemerkung – die bleiben nur im Speicher, s. takeFax)
   einsatz: () => S.e && { id: S.e.id, created: S.e.created, ...(S.e.alarm || {}), stichwort: S.e.alarm?.stichwort || S.e.stichwort || S.e.title, strasse: S.e.alarm?.strasse || S.e.ort || '' },
+  // Fax-Foto lesen (für die Doku beim Abschließen)
+  readFax: async file => bestFax(await readFaxImage(file)),
   takeFax: id => { const f = pendingFax && pendingFax.id === id ? pendingFax.data : null; pendingFax = null; return f; },
   resolve: text => (S.e ? resolveRoomVars(text, S.e, roomArea) : text),
 };

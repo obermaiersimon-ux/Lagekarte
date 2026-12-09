@@ -379,7 +379,13 @@
     const clearFax = () => { if (faxUrl) URL.revokeObjectURL(faxUrl); faxUrl = null; const i = m.querySelector('#faximg'); if (i) { i.removeAttribute('src'); i.hidden = true; m.querySelector('#faxclr').hidden = true; } };
     new MutationObserver((_, o) => { if (!m.isConnected) { clearFax(); o.disconnect(); } }).observe(document.body, { childList: true });
     if (closing) {
-      m.querySelector('#faxcam').onchange = ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; clearFax(); faxUrl = URL.createObjectURL(f); const i = m.querySelector('#faximg'); i.src = faxUrl; i.hidden = false; m.querySelector('#faxclr').hidden = false; };
+      m.querySelector('#faxcam').onchange = async ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; clearFax();
+        // In der Lagekarte: Fax direkt per Texterkennung auslesen (offline, auf dem iPad)
+        if (LK && LK.readFax) {
+          const stx = m.querySelector('#faxst'); stx.textContent = 'Fax wird gelesen…';
+          try { const r = await LK.readFax(f); let n = 0; for (const [k] of FIELDS) if (r[k]) { form.elements[k].value = r[k]; n++; } if (!form.elements.alarm.value) form.elements.alarm.value = fDT(e.start); stx.textContent = n ? `${n} Felder aus dem Foto übernommen – bitte prüfen.` : 'Nichts erkannt – Fax gerade und formatfüllend fotografieren.'; if (n) return; }
+          catch (err) { stx.textContent = 'Texterkennung fehlgeschlagen: ' + err.message; }
+        } faxUrl = URL.createObjectURL(f); const i = m.querySelector('#faximg'); i.src = faxUrl; i.hidden = false; m.querySelector('#faxclr').hidden = false; };
       m.querySelector('#faxclr').onclick = clearFax;
     }
     if (closing) m.querySelector('#faxgo').onclick = () => {
