@@ -1,5 +1,8 @@
-// Taktische Zeichen – vereinfachte, eigene Darstellung angelehnt an DV 102 / FwDV.
-// Jedes Zeichen wird als SVG (viewBox 0 0 64 64) erzeugt.
+// Taktische Zeichen. Einsatzkräfte, Fahrzeuge, Gefahren, Personen und Stellen nach DV 102
+// (Bibliothek @taktische-zeichen/core, MIT, vendor/taktische-zeichen). Hydranten, Rohre und
+// Gebäudeeinrichtungen (Feuerwehrplan-Zeichen) bleiben eigene Darstellung.
+// Jedes Zeichen wird als SVG-Inhalt für viewBox 0 0 64 64 erzeugt.
+import { erzeugeTaktischesZeichen } from '../vendor/taktische-zeichen/taktisches-zeichen.js';
 
 export const ORG = {
   fw:   { fill: '#c8102e', text: '#ffffff', name: 'Feuerwehr' },
@@ -93,6 +96,34 @@ const bolt = (bg) => () => `
   <path d="M32 4 L61 58 L3 58 Z" fill="${bg}" stroke="#111" stroke-width="3" stroke-linejoin="round"/>
   <path d="M35 20 L24 41 L32 41 L28 54 L41 32 L33 32 Z" fill="#111"/>`;
 
+// ---------- DV 102 ----------
+const tzCache = new Map();
+// spec: Optionen für erzeugeTaktischesZeichen; text: Standardtext (durch o.text ersetzbar, '' = keiner)
+const dv = (spec, text = '') => o => {
+  const t = (o && o.text != null && o.text !== '' ? o.text : text) || undefined;
+  const key = JSON.stringify(spec) + '|' + (t || '');
+  let out = tzCache.get(key);
+  if (!out) {
+    try {
+      // Mit Text keine Fachaufgabe/kein Symbol im Zeichen, sonst überlagern sie sich (Ausnahme: Gefahr-Zeichen)
+      const sp = t && spec.grundzeichen && !spec.grundzeichen.startsWith('gefahr') ? { ...spec, fachaufgabe: undefined, symbol: undefined } : spec;
+      const img = erzeugeTaktischesZeichen({ ...sp, text: t, skipFontRegistration: true });
+      const [w, h] = img.size, sc = 60 / Math.max(w, h);
+      const uidn = tzCache.size;   // IDs je Zeichen eindeutig (clipPath-Kollisionen im selben Dokument)
+      out = img.toString().replace(/^<\?xml[^>]*>/, '').replace(/tz_([\w-]+)/g, (m, g) => `tz${uidn}_${g}`)
+        .replace('<svg ', `<svg x="${(32 - w * sc / 2).toFixed(2)}" y="${(32 - h * sc / 2).toFixed(2)}" width="${(w * sc).toFixed(2)}" height="${(h * sc).toFixed(2)}" overflow="visible" `);
+    } catch (e) { out = `<circle cx="32" cy="32" r="20" fill="#ccc"/>`; }
+    tzCache.set(key, out);
+  }
+  return out;
+};
+const KFZ = 'kraftfahrzeug-landgebunden';
+const fwKfz = (fachaufgabe, text) => dv({ grundzeichen: KFZ, organisation: 'feuerwehr', fachaufgabe }, text);
+const fwEinheit = (einheit, text, fachaufgabe = 'brandbekaempfung') => dv({ grundzeichen: 'taktische-formation', organisation: 'feuerwehr', fachaufgabe, einheit }, text);
+const gefahr = (extra, text) => dv({ grundzeichen: 'gefahr', ...extra }, text);
+const stelle = (extra, text) => dv({ grundzeichen: 'stelle', ...extra }, text);
+const sym = id => dv({ symbol: id });
+
 // ---------- Katalog ----------
 export const CATEGORIES = [
   { id: 'fzg', name: 'Fahrzeuge' },
@@ -104,62 +135,79 @@ export const CATEGORIES = [
 ];
 
 export const SYMBOLS = [
-  // Fahrzeuge Feuerwehr
-  ...['ELW', 'HLF', 'LF', 'TLF', 'DLK', 'RW', 'GW', 'MTW', 'WLF', 'SW'].map(l => ({ id: 'fw-' + l.toLowerCase(), cat: 'fzg', name: l, svg: vehicle('fw', l), editableText: true })),
-  ...['RTW', 'NEF', 'KTW', 'NAW'].map(l => ({ id: 'rd-' + l.toLowerCase(), cat: 'fzg', name: l, svg: vehicle('rd', l), editableText: true })),
-  { id: 'pol-fzg', cat: 'fzg', name: 'Polizei', svg: vehicle('pol', 'POL'), editableText: true },
-  { id: 'thw-fzg', cat: 'fzg', name: 'THW', svg: vehicle('thw', 'THW'), editableText: true },
-  { id: 'sonst-fzg', cat: 'fzg', name: 'Fahrzeug', svg: vehicle('sonst', 'Fzg'), editableText: true },
+  // Fahrzeuge Feuerwehr (DV 102: Kraftfahrzeug, Feuerwehr-Rot, Fachaufgabe)
+  { id: 'fw-elw', cat: 'fzg', name: 'ELW', svg: fwKfz('fuehrung', 'ELW'), editableText: true },
+  ...['HLF', 'LF', 'TLF'].map(l => ({ id: 'fw-' + l.toLowerCase(), cat: 'fzg', name: l, svg: fwKfz(undefined, l), editableText: true })),
+  { id: 'fw-dlk', cat: 'fzg', name: 'DLK', svg: dv({ grundzeichen: KFZ, organisation: 'feuerwehr', symbol: 'drehleiter' }, ''), editableText: true },
+  { id: 'fw-rw', cat: 'fzg', name: 'RW', svg: fwKfz('technische-hilfeleistung', 'RW'), editableText: true },
+  { id: 'fw-gw', cat: 'fzg', name: 'GW', svg: fwKfz('logistik', 'GW'), editableText: true },
+  { id: 'fw-mtw', cat: 'fzg', name: 'MTW', svg: fwKfz('transport', 'MTW'), editableText: true },
+  { id: 'fw-wlf', cat: 'fzg', name: 'WLF', svg: dv({ grundzeichen: 'wechsellader', organisation: 'feuerwehr' }, 'WLF'), editableText: true },
+  { id: 'fw-sw', cat: 'fzg', name: 'SW', svg: fwKfz('wasserversorgung', 'SW'), editableText: true },
+  ...['RTW', 'NEF', 'KTW', 'NAW'].map(l => ({ id: 'rd-' + l.toLowerCase(), cat: 'fzg', name: l, svg: dv({ grundzeichen: KFZ, organisation: 'hilfsorganisation', fachaufgabe: 'rettungswesen' }, l), editableText: true })),
+  { id: 'pol-fzg', cat: 'fzg', name: 'Polizei', svg: dv({ grundzeichen: KFZ, organisation: 'polizei' }, 'POL'), editableText: true },
+  { id: 'thw-fzg', cat: 'fzg', name: 'THW', svg: dv({ grundzeichen: KFZ, organisation: 'thw' }, 'THW'), editableText: true },
+  { id: 'sonst-fzg', cat: 'fzg', name: 'Fahrzeug', svg: dv({ grundzeichen: KFZ, organisation: 'gefahrenabwehr' }, ''), editableText: true },
 
   // Einheiten & Führung
-  { id: 'el', cat: 'einh', name: 'Einsatzleitung', svg: lead('EL'), editableText: true },
-  { id: 'ea', cat: 'einh', name: 'Einsatzabschnitt', svg: lead('EA'), editableText: true },
-  { id: 'fw-trupp', cat: 'einh', name: 'Trupp', svg: unit('fw', 'Tr', 'trupp'), editableText: true },
-  { id: 'fw-staffel', cat: 'einh', name: 'Staffel', svg: unit('fw', 'St', 'staffel'), editableText: true },
-  { id: 'fw-gruppe', cat: 'einh', name: 'Gruppe', svg: unit('fw', 'Gr', 'gruppe'), editableText: true },
-  { id: 'fw-zug', cat: 'einh', name: 'Zug', svg: unit('fw', 'Zug', 'zug'), editableText: true },
-  { id: 'fw-verband', cat: 'einh', name: 'Verband', svg: unit('fw', 'Vb', 'verband'), editableText: true },
-  { id: 'at-trupp', cat: 'einh', name: 'Atemschutztrupp', svg: unit('fw', 'AGT', 'trupp'), editableText: true },
-  { id: 'rd-einheit', cat: 'einh', name: 'San-Einheit', svg: unit('rd', 'San', 'gruppe'), editableText: true },
-  { id: 'thw-einheit', cat: 'einh', name: 'THW-Einheit', svg: unit('thw', 'THW', 'zug'), editableText: true },
+  { id: 'el', cat: 'einh', name: 'Einsatzleitung', svg: dv({ grundzeichen: 'befehlsstelle', organisation: 'fuehrung' }, 'EL'), editableText: true },
+  { id: 'ea', cat: 'einh', name: 'Einsatzabschnitt', svg: dv({ grundzeichen: 'befehlsstelle', organisation: 'fuehrung' }, 'EA'), editableText: true },
+  { id: 'fw-trupp', cat: 'einh', name: 'Trupp', svg: fwEinheit('trupp', ''), editableText: true },
+  { id: 'fw-staffel', cat: 'einh', name: 'Staffel', svg: fwEinheit('staffel', ''), editableText: true },
+  { id: 'fw-gruppe', cat: 'einh', name: 'Gruppe', svg: fwEinheit('gruppe', ''), editableText: true },
+  { id: 'fw-zug', cat: 'einh', name: 'Zug', svg: fwEinheit('zug', ''), editableText: true },
+  { id: 'fw-verband', cat: 'einh', name: 'Verband', svg: fwEinheit('bereitschaft', ''), editableText: true },
+  { id: 'at-trupp', cat: 'einh', name: 'Atemschutztrupp', svg: dv({ grundzeichen: 'taktische-formation', organisation: 'feuerwehr', einheit: 'trupp' }, 'AGT'), editableText: true },
+  { id: 'rd-einheit', cat: 'einh', name: 'San-Einheit', svg: dv({ grundzeichen: 'taktische-formation', organisation: 'hilfsorganisation', fachaufgabe: 'rettungswesen', einheit: 'gruppe' }, ''), editableText: true },
+  { id: 'thw-einheit', cat: 'einh', name: 'THW-Einheit', svg: dv({ grundzeichen: 'taktische-formation', organisation: 'thw', einheit: 'zug' }, 'THW'), editableText: true },
 
-  // Gefahren & Schaden
-  { id: 'brand', cat: 'gef', name: 'Brand', svg: flame },
+  // Schaden & Gefahren
+  { id: 'schadenstelle', cat: 'gef', name: 'Schadenstelle / Ereignis', svg: dv({ grundzeichen: 'anlass' }, ''), editableText: true },
+  { id: 'brand-entst', cat: 'gef', name: 'Entstehungsbrand', svg: sym('entstehungsbrand') },
+  { id: 'brand', cat: 'gef', name: 'Fortentwickelter Brand', svg: sym('fortentwickelter-brand') },
+  { id: 'brand-voll', cat: 'gef', name: 'Vollbrand', svg: sym('vollbrand') },
   { id: 'rauch', cat: 'gef', name: 'Rauch', svg: smoke },
-  { id: 'gefahr', cat: 'gef', name: 'Gefahr', svg: danger('!') },
-  { id: 'gef-a', cat: 'gef', name: 'Atomar (A)', svg: danger('A') },
-  { id: 'gef-b', cat: 'gef', name: 'Biologisch (B)', svg: danger('B') },
-  { id: 'gef-c', cat: 'gef', name: 'Chemisch (C)', svg: danger('C') },
-  { id: 'gef-ex', cat: 'gef', name: 'Explosion', svg: danger('Ex') },
-  { id: 'gef-strom', cat: 'gef', name: 'Elektrizität', svg: bolt('#ffd500') },
-  { id: 'gef-gas', cat: 'gef', name: 'Gas', svg: danger('Gas') },
-  { id: 'gef-einsturz', cat: 'gef', name: 'Einsturz', svg: danger('Ein', `<path d="M14 52 L24 36 L30 44 L38 30 L50 52 Z" fill="#111"/>`) },
-  { id: 'wasser', cat: 'gef', name: 'Wasser/Überflutung', svg: water },
-  { id: 'vu', cat: 'gef', name: 'Verkehrsunfall', svg: boxed('#fff', '#111', 'VU') },
+  { id: 'gefahr', cat: 'gef', name: 'Gefahr', svg: gefahr({}, ''), editableText: true },
+  { id: 'gefahr-verm', cat: 'gef', name: 'Gefahr vermutet', svg: dv({ grundzeichen: 'gefahr-vermutet' }) },
+  { id: 'gefahr-akut', cat: 'gef', name: 'Gefahr akut', svg: dv({ grundzeichen: 'gefahr-akut' }) },
+  { id: 'gef-a', cat: 'gef', name: 'Atomar (A)', svg: gefahr({}, 'A') },
+  { id: 'gef-b', cat: 'gef', name: 'Biologisch (B)', svg: gefahr({}, 'B') },
+  { id: 'gef-c', cat: 'gef', name: 'Chemisch (C)', svg: gefahr({}, 'C') },
+  { id: 'gef-ex', cat: 'gef', name: 'Explosion', svg: gefahr({}, 'Ex') },
+  { id: 'gef-strom', cat: 'gef', name: 'Elektrizität', svg: gefahr({ symbol: 'elektrizitaet' }) },
+  { id: 'gef-gas', cat: 'gef', name: 'Gas', svg: gefahr({}, 'Gas') },
+  { id: 'gef-einsturz', cat: 'gef', name: 'Einsturz', svg: gefahr({ symbol: 'teilzerstoert' }) },
+  { id: 'wasser', cat: 'gef', name: 'Wasser/Überflutung', svg: gefahr({ symbol: 'wasser' }) },
+  { id: 'vu', cat: 'gef', name: 'Verkehrsunfall', svg: dv({ grundzeichen: 'anlass' }, 'VU') },
+  { id: 'beschaedigt', cat: 'gef', name: 'Beschädigt', svg: sym('beschaedigt') },
+  { id: 'zerstoert', cat: 'gef', name: 'Zerstört', svg: sym('zerstoert') },
+  { id: 'blockiert', cat: 'gef', name: 'Blockiert', svg: sym('blockiert') },
 
-  // Personen
-  { id: 'person', cat: 'pers', name: 'Person', svg: person('') },
-  { id: 'p-verletzt', cat: 'pers', name: 'Verletzt', svg: person(`<circle cx="48" cy="16" r="12" fill="#fff" stroke="#c8102e" stroke-width="2"/><path d="M48 8 V24 M40 16 H56" stroke="#c8102e" stroke-width="5"/>`) },
-  { id: 'p-vermisst', cat: 'pers', name: 'Vermisst', svg: person(`<circle cx="48" cy="16" r="12" fill="#ffd500" stroke="#111" stroke-width="2"/><text x="48" y="17" text-anchor="middle" dominant-baseline="central" font-size="17" ${font}>?</text>`) },
-  { id: 'p-eingeschl', cat: 'pers', name: 'Eingeschlossen', svg: () => `<rect x="4" y="4" width="56" height="56" fill="none" stroke="#c8102e" stroke-width="4"/>` + person('')().replace(/cx="27"/, 'cx="32"').replace('M13 60 L17 31 Q27 24 37 31 L41 60', 'M18 56 L22 31 Q32 24 42 31 L46 56') },
-  { id: 'p-tot', cat: 'pers', name: 'Tot', svg: person(`<circle cx="48" cy="16" r="12" fill="#fff" stroke="#111" stroke-width="2"/><path d="M48 7 V26 M42 13 H54" stroke="#111" stroke-width="3.5"/>`) },
-  { id: 'p-gerettet', cat: 'pers', name: 'Gerettet', svg: person(`<circle cx="48" cy="16" r="12" fill="#009640" stroke="#111" stroke-width="2"/><path d="M42 16 L46 21 L54 11" fill="none" stroke="#fff" stroke-width="3.5"/>`) },
+  // Personen (DV 102)
+  { id: 'person', cat: 'pers', name: 'Person', svg: sym('person') },
+  { id: 'p-verletzt', cat: 'pers', name: 'Verletzt', svg: sym('person-verletzt') },
+  { id: 'p-vermisst', cat: 'pers', name: 'Vermisst', svg: sym('person-vermisst') },
+  { id: 'p-eingeschl', cat: 'pers', name: 'Verschüttet/Eingeschlossen', svg: sym('person-verschuettet') },
+  { id: 'p-tot', cat: 'pers', name: 'Tot', svg: sym('person-tot') },
+  { id: 'p-gerettet', cat: 'pers', name: 'Gerettet', svg: sym('person-gerettet') },
+  { id: 'p-transport', cat: 'pers', name: 'Zu transportieren', svg: sym('person-zu-transportieren') },
 
   // Stellen & Maßnahmen
-  { id: 'bereitst', cat: 'stelle', name: 'Bereitstellungsraum', svg: place('#fff', '#111', 'BR'), editableText: true },
-  { id: 'sammel', cat: 'stelle', name: 'Sammelplatz', svg: place('#fff', '#111', 'SP'), editableText: true },
-  { id: 'pa', cat: 'stelle', name: 'Patientenablage', svg: place('#fff', '#c8102e', 'PA'), editableText: true },
-  { id: 'bhp', cat: 'stelle', name: 'Behandlungsplatz', svg: place('#fff', '#c8102e', 'BHP'), editableText: true },
-  { id: 'as', cat: 'stelle', name: 'Atemschutz-Sammelplatz', svg: place('#c8102e', '#fff', 'AS'), editableText: true },
-  { id: 'dekon', cat: 'stelle', name: 'Dekon-Platz', svg: place('#ffd500', '#111', 'Dekon'), editableText: true },
+  { id: 'bereitst', cat: 'stelle', name: 'Bereitstellungsraum', svg: stelle({ organisation: 'feuerwehr' }, 'BR'), editableText: true },
+  { id: 'sammel', cat: 'stelle', name: 'Sammelplatz Betroffene', svg: stelle({ symbol: 'sammelplatz-betroffene' }) },
+  { id: 'pa', cat: 'stelle', name: 'Patientenablage', svg: stelle({ organisation: 'hilfsorganisation', fachaufgabe: 'rettungswesen' }, 'PA'), editableText: true },
+  { id: 'bhp', cat: 'stelle', name: 'Behandlungsplatz', svg: stelle({ organisation: 'hilfsorganisation', fachaufgabe: 'aerztliche-versorgung' }, 'BHP'), editableText: true },
+  { id: 'as', cat: 'stelle', name: 'Atemschutz-Sammelplatz', svg: stelle({ organisation: 'feuerwehr' }, 'AS'), editableText: true },
+  { id: 'dekon', cat: 'stelle', name: 'Dekon-Platz', svg: stelle({ organisation: 'feuerwehr', fachaufgabe: 'dekontamination' }) },
   { id: 'hydrant-ue', cat: 'stelle', name: 'Überflurhydrant', svg: hydrant('ÜH'), editableText: true },
   { id: 'hydrant-u', cat: 'stelle', name: 'Unterflurhydrant', svg: hydrant('UH'), editableText: true },
-  { id: 'wasser-offen', cat: 'stelle', name: 'Offene Wasserentnahme', svg: place('#0057b8', '#fff', 'W'), editableText: true },
+  { id: 'wasser-offen', cat: 'stelle', name: 'Offene Wasserentnahme', svg: stelle({ organisation: 'feuerwehr', fachaufgabe: 'wasserversorgung' }) },
   { id: 'verteiler', cat: 'stelle', name: 'Verteiler', svg: place(ORG.fw.fill, '#fff', 'V') },
   { id: 'c-rohr', cat: 'stelle', name: 'C-Rohr', svg: nozzle('C'), editableText: true },
   { id: 'b-rohr', cat: 'stelle', name: 'B-Rohr', svg: nozzle('B'), editableText: true },
   { id: 'wenderohr', cat: 'stelle', name: 'Wenderohr', svg: nozzle('W'), editableText: true },
   { id: 'schaum', cat: 'stelle', name: 'Schaumrohr', svg: nozzle('S'), editableText: true },
+  { id: 'massnahme', cat: 'stelle', name: 'Maßnahme', svg: dv({ grundzeichen: 'massnahme' }, ''), editableText: true },
   { id: 'pin-rot', cat: 'stelle', name: 'Markierung', svg: marker('#c8102e') },
   { id: 'pin-blau', cat: 'stelle', name: 'Markierung blau', svg: marker('#0057b8') },
 

@@ -1,9 +1,10 @@
 // Lagekarte Service Worker: App offline + Kartenkacheln zwischenspeichern
-const VERSION = 'lk-v37';
+const VERSION = 'lk-v38';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/state.js', 'js/util.js', 'js/symbols.js', 'js/icons.js', 'js/gestures.js', 'js/mapmode.js', 'js/floormode.js', 'js/detect.js', 'js/sync.js', 'js/unit.js', 'js/rooms.js', 'js/planrooms.js', 'js/faxocr.js', 'js/record.js', 'js/kraefte.js', 'js/wetter.js', 'js/plaene.js', 'vendor/supabase/supabase.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
+  'vendor/taktische-zeichen/RobotoSlab-Bold.woff', 'vendor/taktische-zeichen/einheiten.js', 'vendor/taktische-zeichen/fachaufgaben.js', 'vendor/taktische-zeichen/font-widths.js', 'vendor/taktische-zeichen/font.js', 'vendor/taktische-zeichen/funktionen.js', 'vendor/taktische-zeichen/grundzeichen.js', 'vendor/taktische-zeichen/index.js', 'vendor/taktische-zeichen/organisationen.js', 'vendor/taktische-zeichen/svg.js', 'vendor/taktische-zeichen/symbole.js', 'vendor/taktische-zeichen/taktisches-zeichen.js', 'vendor/taktische-zeichen/text.js', 'vendor/taktische-zeichen/types.js', 'vendor/taktische-zeichen/utils.js', 'vendor/taktische-zeichen/verwaltungsstufen.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   // Einsatzdoku (eingebettet)
   'doku/', 'doku/index.html', 'doku/config.js', 'doku/css/app.css', 'doku/js/fax.js', 'doku/js/core.js', 'doku/js/media.js', 'doku/js/cloud.js', 'doku/js/app.js',

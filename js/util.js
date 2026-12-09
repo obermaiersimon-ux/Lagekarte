@@ -144,6 +144,16 @@ export function loadImage(src, cors = false) {
     img.onload = () => res(img); img.onerror = rej; img.src = src;
   });
 }
-export const svgDataUrl = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+// Als Bild geladene SVGs sehen die Schriften der Seite nicht: Schrift der taktischen Zeichen einbetten
+let tzFont = null;
+export async function preloadTzFont() {
+  if (tzFont) return;
+  try { const b = new Uint8Array(await (await fetch(new URL('../vendor/taktische-zeichen/RobotoSlab-Bold.woff', import.meta.url))).arrayBuffer()); let s = ''; for (const c of b) s += String.fromCharCode(c); tzFont = `<style>@font-face{font-family:"Roboto Slab";font-weight:bold;src:url(data:font/woff;base64,${btoa(s)}) format("woff")}</style>`; } catch {}
+}
+preloadTzFont();
+export const svgDataUrl = svg => {
+  if (tzFont && svg.includes('Roboto Slab')) svg = svg.replace(/<svg\b[^>]*>/, m => m + tzFont);
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+};
 
 export function safeName(s) { return String(s || 'Lagekarte').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '_') || 'Lagekarte'; }

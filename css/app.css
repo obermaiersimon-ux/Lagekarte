@@ -514,3 +514,5 @@ body[data-mode=doku] #exportBtn, body[data-mode=doku] #undoBtn, body[data-mode=d
 #mapView.offscreen { display: flex !important; position: fixed !important; left: -12000px; top: 0; width: 1400px; height: 950px; }
 .menu-head > .menu-head-btns { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 .closed-chip { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #e3e9f3; color: var(--dark); font-size: 12px; font-weight: 700; }
+/* Schrift der taktischen Zeichen (DV 102) */
+@font-face { font-family: "Roboto Slab"; font-weight: bold; font-style: normal; src: url("../vendor/taktische-zeichen/RobotoSlab-Bold.woff") format("woff"); }
