@@ -8,7 +8,7 @@ const DIRS = ['N', 'NNO', 'NO', 'ONO', 'O', 'OSO', 'SO', 'SSO', 'S', 'SSW', 'SW'
 export const dirName = d => (d == null ? '–' : DIRS[Math.round(((d % 360) + 360) % 360 / 22.5) % 16]);
 export const bft = k => (k == null ? null : [1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118].findIndex(x => k < x) + 1 || 12);
 const ICONS = { 'clear-day': 'klar', 'clear-night': 'klar', 'partly-cloudy-day': 'teils bewölkt', 'partly-cloudy-night': 'teils bewölkt', cloudy: 'bewölkt', fog: 'Nebel', wind: 'windig', rain: 'Regen', sleet: 'Schneeregen', snow: 'Schnee', hail: 'Hagel', thunderstorm: 'Gewitter' };
-const SEV = { minor: ['Wetterwarnung', '#ffd500'], moderate: ['Markante Wetterwarnung', '#ff9500'], severe: ['Unwetterwarnung', '#e30613'], extreme: ['Extremes Unwetter', '#8b008b'] };
+const SEV = { minor: ['Wetterwarnung', '#ffd500'], moderate: ['Markante Wetterwarnung', '#ff9500'], severe: ['Unwetterwarnung', '#c8102e'], extreme: ['Extremes Unwetter', '#8b008b'] };
 const r1 = v => (v == null ? null : Math.round(v * 10) / 10);
 const r0 = v => (v == null ? null : Math.round(v));
 

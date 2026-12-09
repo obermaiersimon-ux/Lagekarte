@@ -30,7 +30,7 @@ export const BASES = {
 };
 
 export const COLORS = [
-  ['#e30613', 'Rot'], ['#0057b8', 'Blau'], ['#ffd500', 'Gelb'], ['#009640', 'Grün'],
+  ['#c8102e', 'Rot'], ['#0057b8', 'Blau'], ['#ffd500', 'Gelb'], ['#009640', 'Grün'],
   ['#ff7f00', 'Orange'], ['#7a1fa2', 'Violett'], ['#111111', 'Schwarz'], ['#ffffff', 'Weiß'],
 ];
 const TOOLS = [
@@ -771,7 +771,7 @@ export async function exportMap(asBlob = false) {
 
   // Kopf
   const stand = S.view?.t ?? Date.now();
-  ctx.fillStyle = '#e30613'; ctx.fillRect(0, 0, 8, HEAD);
+  ctx.fillStyle = '#c8102e'; ctx.fillRect(0, 0, 8, HEAD);
   ctx.fillStyle = '#111'; ctx.font = '700 24px Helvetica, Arial, sans-serif';
   ctx.fillText(S.e.title || 'Lagekarte', 22, 34, W + SIDE - 260);
   ctx.font = '15px Helvetica, Arial, sans-serif'; ctx.fillStyle = '#444';
@@ -943,7 +943,7 @@ function drawSide(ctx, W, top, SW, H, stand) {
   while (total > maxY - y && skip < lines.length) { total -= lines[skip].out.length * 17 + 6; skip++; }
   if (skip) { ctx.fillStyle = '#888'; ctx.fillText(`… ${skip} frühere Einträge`, W + 16, y); y += 22; }
   for (const l of lines.slice(skip)) {
-    ctx.fillStyle = '#e30613'; ctx.font = '700 13px Helvetica, Arial'; ctx.fillText(fmtTime(l.t), W + 16, y);
+    ctx.fillStyle = '#c8102e'; ctx.font = '700 13px Helvetica, Arial'; ctx.fillText(fmtTime(l.t), W + 16, y);
     ctx.fillStyle = l.obj ? '#555' : '#111'; ctx.font = (l.obj ? 'italic ' : '') + '13px Helvetica, Arial';
     l.out.forEach((s, i) => ctx.fillText(s, W + 66, y + i * 17));
     y += l.out.length * 17 + 6;

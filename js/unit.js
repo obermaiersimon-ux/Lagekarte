@@ -170,7 +170,7 @@ export async function startForUnit(e) {
   if (ok) toast('Einsatz für die Einheit gestartet – alle Tablets werden eingebucht', 4000);
   setTimeout(fetchActive, 2500);   // zwei Tablets gleichzeitig? Die zuletzt geschriebene Zeile gilt für alle.
 }
-async function endForAll() {
+export async function endForAll() {
   if (!active) return;
   if (!await confirmDlg(`Einsatz „${active.title}“ für alle Tablets beenden? Die Daten bleiben auf allen Geräten gespeichert. Gast-Tablets verlieren ihre Freigabe.`, 'Beenden', true)) return;
   const t = active.title;

@@ -171,7 +171,7 @@ export function roomAt(fl, x, y) {
 }
 // Durchsuchung: 0 = nicht, 1 = einmal, 2 = zweimal durchsucht
 export const SEARCH = [
-  { n: 0, name: 'nicht durchsucht', short: 'offen', fill: '#e30613', op: 0.10, mark: '' },
+  { n: 0, name: 'nicht durchsucht', short: 'offen', fill: '#c8102e', op: 0.10, mark: '' },
   { n: 1, name: '1× durchsucht', short: '1×', fill: '#f59e0b', op: 0.22, mark: '/' },
   { n: 2, name: '2× durchsucht', short: '2×', fill: '#16a34a', op: 0.22, mark: 'X' },
 ];

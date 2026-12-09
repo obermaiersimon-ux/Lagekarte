@@ -1,5 +1,6 @@
 :root {
-  --red: #e30613; --dark: #1d1f24; --dark2: #2a2d34; --bg: #f2f3f5; --line: #d8dce2; --text: #15171a; --muted: #6b7280;
+  /* Farben wie die Einsatzdoku (Marineblau des Wappens, Signalrot) – Marineblau etwas heller */
+  --red: #c8102e; --dark: #1b3360; --dark2: #2c4778; --bg: #eef1f5; --line: #d8dce2; --text: #15171a; --muted: #6b7280;
   --blue: #0a84ff; --radius: 14px; --shadow: 0 6px 24px rgba(0,0,0,.18);
   --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px);
@@ -41,9 +42,13 @@ body[data-screen=editor] #editor { display: flex; flex-direction: column; }
   padding: calc(var(--sat) + 20px) calc(var(--sar) + 24px) 20px calc(var(--sal) + 24px); background: var(--dark); color: #fff; }
 .brand { display: flex; align-items: center; gap: 14px; }
 .brand img { width: 52px; height: 52px; border-radius: 12px; }
-.brand h1 { margin: 0; font-size: 26px; } .brand p { margin: 2px 0 0; color: #aeb4bd; font-size: 14px; }
+.brand img.ff-logo { width: auto; height: 46px; border-radius: 0; max-width: 200px; object-fit: contain; }
+.brand .bt { border-left: 1px solid rgba(255,255,255,.3); padding-left: 14px; }
+.home-head { border-bottom: 4px solid var(--red); }
+.topbar { border-bottom: 3px solid var(--red); }
+.brand h1 { margin: 0; font-size: 26px; } .brand p { margin: 2px 0 0; color: #c3cee0; font-size: 14px; }
 .home-actions { display: flex; gap: 10px; }
-.home-actions .btn:not(.primary) { background: var(--dark2); color: #fff; border-color: #444; }
+.home-actions .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.35); }
 .cards { list-style: none; margin: 0; padding: 20px calc(var(--sar) + 24px) 20px calc(var(--sal) + 24px); overflow: auto; flex: 1;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-content: start; }
 .card { background: #fff; border-radius: var(--radius); padding: 16px 8px 16px 18px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); cursor: pointer; border-left: 5px solid var(--red); }
@@ -58,7 +63,7 @@ body[data-screen=editor] #editor { display: flex; flex-direction: column; }
   padding: calc(var(--sat) + 6px) calc(var(--sar) + 8px) 6px calc(var(--sal) + 8px); z-index: 1000; }
 .topbar .title { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: #fff; font-weight: 700; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 4px; }
 .seg { display: flex; background: var(--dark2); border-radius: 10px; padding: 3px; }
-.seg button { border: 0; background: transparent; color: #cfd3d9; padding: 8px 16px; border-radius: 8px; font-weight: 600; min-height: 38px; }
+.seg button { border: 0; background: transparent; color: #d5ddea; padding: 8px 16px; border-radius: 8px; font-weight: 600; min-height: 38px; }
 .seg button.on { background: #fff; color: var(--text); }
 .top-actions { display: flex; flex: 1; justify-content: flex-end; }
 .top-actions .icon-btn { color: #fff; }
@@ -287,9 +292,9 @@ body[data-mode=present] .compass { top: 6px; right: 6px; }
 .rec-row b { font-variant-numeric: tabular-nums; color: var(--red); min-width: 46px; }
 .rec-row span { flex: 1; color: #444; font-size: 14px; }
 .rec-row i { font-size: 12px; color: var(--muted); }
-.pres-bar .btn.small { padding: 4px 10px; font-size: 14px; align-self: center; color: #1b1d21; }
+.pres-bar .btn.small { padding: 4px 10px; font-size: 14px; align-self: center; color: #1b3360; }
 .pres-bar .btn.small.primary { color: #fff; }
-.pres-bar .rec-tag { background: #e30613; color: #fff; border-radius: 8px; padding: 3px 10px; font-weight: 700; font-size: 16px; align-self: center; }
+.pres-bar .rec-tag { background: #c8102e; color: #fff; border-radius: 8px; padding: 3px 10px; font-weight: 700; font-size: 16px; align-self: center; }
 body.viewing[data-mode=present] main { background: #3a2a12; }
 
 /* Seiten: Kräfte, Funkskizze, Wetter */
@@ -375,7 +380,7 @@ body[data-mode=present] .pageview { display: none !important; }
 .pool-card .st-dot::before { width: 10px; height: 10px; }
 .dragging { opacity: .35; }
 .radio-svg .unit { touch-action: none; cursor: grab; }
-.radio-svg .col.drop-on .drop-bg, .radio-svg [data-drop="el:"].drop-on rect:first-child { fill: rgba(227,6,19,.08); stroke: #e30613; stroke-width: 3; stroke-dasharray: 8 5; }
+.radio-svg .col.drop-on .drop-bg, .radio-svg [data-drop="el:"].drop-on rect:first-child { fill: rgba(200,16,46,.08); stroke: #c8102e; stroke-width: 3; stroke-dasharray: 8 5; }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 3000; pointer-events: none; background: #fff; border-radius: 9px; padding: 6px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.3); display: flex; align-items: center; gap: 8px; max-width: 260px; font-size: 14px; }
 .drag-ghost div { display: flex; flex-direction: column; }
 .drag-ghost small { color: var(--muted); font-size: 11px; }
@@ -469,20 +474,20 @@ body[data-mode=present] .map-cap { display: block; }
 .pv-stage canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 4px 20px rgba(0,0,0,.5); background: #fff; }
 .pv-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
 .fwp-icon { background: none; border: 0; }
-.fwp { background: #fff; color: #e30613; border: 2.5px solid #e30613; border-radius: 4px; font: 800 12px/18px Helvetica, Arial, sans-serif; text-align: center; width: 34px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.fwp { background: #fff; color: #c8102e; border: 2.5px solid #c8102e; border-radius: 4px; font: 800 12px/18px Helvetica, Arial, sans-serif; text-align: center; width: 34px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .plan-hint-box { position: absolute; top: 14px; left: 104px; z-index: 810; }
 body[data-mode=present] .plan-hint-box:not(.placed) { left: 14px; top: 56px; }
 .plan-hint-box:empty { display: none; }
 .plan-hint { display: flex; align-items: center; gap: 8px; border: 0; background: #fff; border-radius: 20px; padding: 6px 14px 6px 6px; box-shadow: var(--shadow); font-size: 14px; }
 .plan-hint .fwp { width: auto; padding: 0 5px; }
-.plan-viewer header .btn { color: #1b1d21; }
-.pv-tabs { display: flex; gap: 6px; padding: 6px 12px; background: #1b1d21; overflow-x: auto; }
+.plan-viewer header .btn { color: #1b3360; }
+.pv-tabs { display: flex; gap: 6px; padding: 6px 12px; background: #1b3360; overflow-x: auto; }
 .pv-tabs button { border: 0; border-radius: 14px; padding: 6px 12px; background: rgba(255,255,255,.12); color: #fff; font-weight: 600; white-space: nowrap; }
-.pv-tabs button.on { background: #fff; color: #1b1d21; }
+.pv-tabs button.on { background: #fff; color: #1b3360; }
 .pv-busy[hidden] { display: none; }
 /* Objektinfo-Karte auf der Lagekarte (verschiebbar) */
 .obj-card { width: 300px; max-width: calc(100vw - 40px); background: #fff; border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; font-size: 13px; }
-.oc-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; background: #1b1d21; color: #fff; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.oc-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; background: #1b3360; color: #fff; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .oc-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .oc-btn { border: 0; background: rgba(255,255,255,.14); color: #fff; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; flex: none; }
 .obj-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding: 10px 12px 4px; }
@@ -507,3 +512,5 @@ body[data-mode=doku] #exportBtn, body[data-mode=doku] #undoBtn, body[data-mode=d
 .place-box { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sab) + 14px); z-index: 790; }
 .place-box:empty { display: none; }
 #mapView.offscreen { display: flex !important; position: fixed !important; left: -12000px; top: 0; width: 1400px; height: 950px; }
+.menu-head > .menu-head-btns { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.closed-chip { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #e3e9f3; color: var(--dark); font-size: 12px; font-weight: 700; }

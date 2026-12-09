@@ -2,8 +2,8 @@
 // Jedes Zeichen wird als SVG (viewBox 0 0 64 64) erzeugt.
 
 export const ORG = {
-  fw:   { fill: '#e30613', text: '#ffffff', name: 'Feuerwehr' },
-  rd:   { fill: '#ffffff', text: '#e30613', name: 'Rettungsdienst' },
+  fw:   { fill: '#c8102e', text: '#ffffff', name: 'Feuerwehr' },
+  rd:   { fill: '#ffffff', text: '#c8102e', name: 'Rettungsdienst' },
   thw:  { fill: '#0057b8', text: '#ffffff', name: 'THW' },
   pol:  { fill: '#009640', text: '#ffffff', name: 'Polizei' },
   fue:  { fill: '#ffd500', text: '#111111', name: 'Führung' },
@@ -65,7 +65,7 @@ const person = (badge) => () => `
     ${badge}`;
 
 const flame = () => `
-  <path d="M32 4 C36 16 50 22 50 40 C50 52 42 60 32 60 C22 60 14 52 14 40 C14 30 20 26 22 18 C26 24 26 28 28 30 C30 22 30 12 32 4 Z" fill="#e30613" stroke="#111" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M32 4 C36 16 50 22 50 40 C50 52 42 60 32 60 C22 60 14 52 14 40 C14 30 20 26 22 18 C26 24 26 28 28 30 C30 22 30 12 32 4 Z" fill="#c8102e" stroke="#111" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M32 30 C34 38 42 42 40 50 C39 55 35 58 32 58 C28 58 24 55 24 50 C24 44 30 42 32 30 Z" fill="#ffd500"/>`;
 const smoke = () => `
   <path d="M14 46 C6 46 6 34 14 34 C14 24 28 22 30 30 C34 20 50 22 50 34 C60 34 60 46 50 46 Z" fill="#8a8f98" stroke="#111" stroke-width="2.5"/>
@@ -139,18 +139,18 @@ export const SYMBOLS = [
 
   // Personen
   { id: 'person', cat: 'pers', name: 'Person', svg: person('') },
-  { id: 'p-verletzt', cat: 'pers', name: 'Verletzt', svg: person(`<circle cx="48" cy="16" r="12" fill="#fff" stroke="#e30613" stroke-width="2"/><path d="M48 8 V24 M40 16 H56" stroke="#e30613" stroke-width="5"/>`) },
+  { id: 'p-verletzt', cat: 'pers', name: 'Verletzt', svg: person(`<circle cx="48" cy="16" r="12" fill="#fff" stroke="#c8102e" stroke-width="2"/><path d="M48 8 V24 M40 16 H56" stroke="#c8102e" stroke-width="5"/>`) },
   { id: 'p-vermisst', cat: 'pers', name: 'Vermisst', svg: person(`<circle cx="48" cy="16" r="12" fill="#ffd500" stroke="#111" stroke-width="2"/><text x="48" y="17" text-anchor="middle" dominant-baseline="central" font-size="17" ${font}>?</text>`) },
-  { id: 'p-eingeschl', cat: 'pers', name: 'Eingeschlossen', svg: () => `<rect x="4" y="4" width="56" height="56" fill="none" stroke="#e30613" stroke-width="4"/>` + person('')().replace(/cx="27"/, 'cx="32"').replace('M13 60 L17 31 Q27 24 37 31 L41 60', 'M18 56 L22 31 Q32 24 42 31 L46 56') },
+  { id: 'p-eingeschl', cat: 'pers', name: 'Eingeschlossen', svg: () => `<rect x="4" y="4" width="56" height="56" fill="none" stroke="#c8102e" stroke-width="4"/>` + person('')().replace(/cx="27"/, 'cx="32"').replace('M13 60 L17 31 Q27 24 37 31 L41 60', 'M18 56 L22 31 Q32 24 42 31 L46 56') },
   { id: 'p-tot', cat: 'pers', name: 'Tot', svg: person(`<circle cx="48" cy="16" r="12" fill="#fff" stroke="#111" stroke-width="2"/><path d="M48 7 V26 M42 13 H54" stroke="#111" stroke-width="3.5"/>`) },
   { id: 'p-gerettet', cat: 'pers', name: 'Gerettet', svg: person(`<circle cx="48" cy="16" r="12" fill="#009640" stroke="#111" stroke-width="2"/><path d="M42 16 L46 21 L54 11" fill="none" stroke="#fff" stroke-width="3.5"/>`) },
 
   // Stellen & Maßnahmen
   { id: 'bereitst', cat: 'stelle', name: 'Bereitstellungsraum', svg: place('#fff', '#111', 'BR'), editableText: true },
   { id: 'sammel', cat: 'stelle', name: 'Sammelplatz', svg: place('#fff', '#111', 'SP'), editableText: true },
-  { id: 'pa', cat: 'stelle', name: 'Patientenablage', svg: place('#fff', '#e30613', 'PA'), editableText: true },
-  { id: 'bhp', cat: 'stelle', name: 'Behandlungsplatz', svg: place('#fff', '#e30613', 'BHP'), editableText: true },
-  { id: 'as', cat: 'stelle', name: 'Atemschutz-Sammelplatz', svg: place('#e30613', '#fff', 'AS'), editableText: true },
+  { id: 'pa', cat: 'stelle', name: 'Patientenablage', svg: place('#fff', '#c8102e', 'PA'), editableText: true },
+  { id: 'bhp', cat: 'stelle', name: 'Behandlungsplatz', svg: place('#fff', '#c8102e', 'BHP'), editableText: true },
+  { id: 'as', cat: 'stelle', name: 'Atemschutz-Sammelplatz', svg: place('#c8102e', '#fff', 'AS'), editableText: true },
   { id: 'dekon', cat: 'stelle', name: 'Dekon-Platz', svg: place('#ffd500', '#111', 'Dekon'), editableText: true },
   { id: 'hydrant-ue', cat: 'stelle', name: 'Überflurhydrant', svg: hydrant('ÜH'), editableText: true },
   { id: 'hydrant-u', cat: 'stelle', name: 'Unterflurhydrant', svg: hydrant('UH'), editableText: true },
@@ -160,14 +160,14 @@ export const SYMBOLS = [
   { id: 'b-rohr', cat: 'stelle', name: 'B-Rohr', svg: nozzle('B'), editableText: true },
   { id: 'wenderohr', cat: 'stelle', name: 'Wenderohr', svg: nozzle('W'), editableText: true },
   { id: 'schaum', cat: 'stelle', name: 'Schaumrohr', svg: nozzle('S'), editableText: true },
-  { id: 'pin-rot', cat: 'stelle', name: 'Markierung', svg: marker('#e30613') },
+  { id: 'pin-rot', cat: 'stelle', name: 'Markierung', svg: marker('#c8102e') },
   { id: 'pin-blau', cat: 'stelle', name: 'Markierung blau', svg: marker('#0057b8') },
 
   // Gebäude
-  { id: 'bmz', cat: 'geb', name: 'Brandmeldezentrale', svg: boxed('#e30613', '#fff', 'BMZ') },
-  { id: 'fsd', cat: 'geb', name: 'Schlüsseldepot', svg: boxed('#e30613', '#fff', 'FSD') },
-  { id: 'fat', cat: 'geb', name: 'Feuerwehr-Anzeigetableau', svg: boxed('#e30613', '#fff', 'FAT') },
-  { id: 'fbf', cat: 'geb', name: 'Feuerwehr-Bedienfeld', svg: boxed('#e30613', '#fff', 'FBF') },
+  { id: 'bmz', cat: 'geb', name: 'Brandmeldezentrale', svg: boxed('#c8102e', '#fff', 'BMZ') },
+  { id: 'fsd', cat: 'geb', name: 'Schlüsseldepot', svg: boxed('#c8102e', '#fff', 'FSD') },
+  { id: 'fat', cat: 'geb', name: 'Feuerwehr-Anzeigetableau', svg: boxed('#c8102e', '#fff', 'FAT') },
+  { id: 'fbf', cat: 'geb', name: 'Feuerwehr-Bedienfeld', svg: boxed('#c8102e', '#fff', 'FBF') },
   { id: 'zugang', cat: 'geb', name: 'Zugang', svg: () => `<rect x="4" y="12" width="56" height="40" rx="4" fill="#009640" stroke="#111" stroke-width="2.5"/><path d="M12 32 H44 M34 22 L46 32 L34 42" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>` },
   { id: 'treppe', cat: 'geb', name: 'Treppenraum', svg: stairs },
   { id: 'aufzug', cat: 'geb', name: 'Aufzug', svg: lift },

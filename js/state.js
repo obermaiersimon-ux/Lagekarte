@@ -29,7 +29,7 @@ export function saveEinsatz(e) {
     throw err;
   }
   const list = listEinsaetze().filter(x => x.id !== e.id);
-  list.unshift({ id: e.id, title: e.title, ort: e.ort, created: e.created, updated: e.updated });
+  list.unshift({ id: e.id, title: e.title, ort: e.ort, created: e.created, updated: e.updated, closed: e.closed || null });
   writeIndex(list);
 }
 export function deleteEinsatz(id) {
@@ -83,7 +83,7 @@ export function redo() {
 
 // ---------- Einstellungen ----------
 export const prefs = Object.assign(
-  { penOnly: false, showTimes: true, showLabels: true, color: '#e30613', symSize: 'm', dims: true, ghost: true, lastCat: 'fzg', recMin: 15 },
+  { penOnly: false, showTimes: true, showLabels: true, color: '#c8102e', symSize: 'm', dims: true, ghost: true, lastCat: 'fzg', recMin: 15 },
   (() => { try { return JSON.parse(localStorage.getItem(PREFS)) || {}; } catch { return {}; } })(),
 );
 export function savePrefs() { localStorage.setItem(PREFS, JSON.stringify(prefs)); }

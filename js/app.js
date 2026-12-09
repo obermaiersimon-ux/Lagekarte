@@ -4,10 +4,10 @@ import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } fr
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
 import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
-import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
+import { capture, recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
-import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
+import { initUnit, beforeNew, startForUnit, endForAll, isHost, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
 import { parseAlarmFax, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
@@ -24,7 +24,7 @@ function showHome() {
   const list = listEinsaetze();
   $('#einsatzList').innerHTML = list.length ? list.map(e => `
     <li class="card" data-id="${e.id}">
-      <div class="card-main"><b>${esc(e.title)}</b><span>${esc(e.ort || '')}</span></div>
+      <div class="card-main"><b>${esc(e.title)}${e.closed ? ' <span class="closed-chip">abgeschlossen</span>' : ''}</b><span>${esc(e.ort || '')}</span></div>
       <div class="card-meta">${fmtDateTime(e.updated)}</div>
       <button class="icon-btn" data-act="more" aria-label="Optionen">${ICON.more}</button>
     </li>`).join('') : '<li class="empty">Noch keine Einsätze. Lege mit „Neuer Einsatz“ los.</li>';
@@ -254,6 +254,45 @@ function openDoku() {
   f = v.querySelector('iframe'); f.dataset.e = S.e.id; f.src = 'doku/index.html#lk=' + S.e.id;
 }
 
+// Doku-Funktionen aus der Lagekarte heraus aufrufen (Einstellungen, Abschließen, ZIP).
+// Die Doku meldet sich über Lagekarte.dokuReady(), sobald sie entsperrt ist.
+let dokuWait = [];
+async function withDoku(fn) {
+  if (!S.e) return;
+  setMode('doku');
+  const get = () => $('#dokuView iframe')?.contentWindow?.EDEmbed;
+  if (!get()) await new Promise(r => { dokuWait.push(r); setTimeout(r, 12000); });
+  const ed = get();
+  if (!ed) { toast('Bitte zuerst die Dokumentation mit der PIN entsperren (bzw. beim ersten Mal eine PIN festlegen) – danach noch einmal versuchen.', 6000); return; }
+  return fn(ed);
+}
+// „Einsatz abschließen“ läuft über die Doku: dort Abschlussdaten, Tagebuch-PDF (mit Lagekarte & Co.) und OneDrive-Upload
+function closeEinsatz() { withDoku(ed => ed.close()); }
+async function onClosed(id) {
+  if (!S.e || S.e.id !== id) return;
+  if (!S.e.closed) {
+    commit(x => { x.closed = Date.now(); x.log.push({ id: uid(), t: Date.now(), text: 'Einsatz abgeschlossen' }); });
+    capture(true).catch(() => {});   // letzter Stand in die Aufzeichnungen
+  }
+  closedDlg(true);
+}
+function closedDlg(fresh = false) {
+  const forAll = unitReady() && isHost();
+  const sh = sheet({ title: fresh ? 'Einsatz abgeschlossen' : 'Abgeschlossener Einsatz', body: `
+    <div class="hint">${fresh ? 'Das Einsatztagebuch mit Lagekarte, Grundriss, Funkskizze, Stärkemeldung und Wetter ist erstellt. Ist OneDrive eingerichtet, lädt die Doku den Einsatzordner automatisch hoch.' : `Abgeschlossen am ${fmtDateTime(S.e.closed)}.`} Zusätzlich kannst du die Daten hier aufs Gerät speichern:</div>
+    <div class="list">
+      <button class="list-btn" data-a="zip">Einsatzordner als ZIP speichern (Tagebuch-PDF, Fotos, Protokolle)</button>
+      <button class="list-btn" data-a="json">Lagekarte-Datei sichern (zum späteren Öffnen/Teilen)</button>
+      ${forAll ? '<button class="list-btn danger" data-a="end">Einsatz für alle Tablets beenden</button>' : ''}
+    </div>`, buttons: [{ label: 'Fertig', cls: 'primary' }] });
+  sh.body.addEventListener('click', ev => {
+    const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    if (a === 'zip') withDoku(ed => ed.zip());
+    if (a === 'json') exportJSON(S.e);
+    if (a === 'end') { sh.close(); endForAll(); }
+  });
+}
+
 // ---------------------------------------------------------------- Startmenü (Kacheln)
 let autoSearch = false, lastMapSub = 'map';
 const TI = d => `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -278,7 +317,7 @@ function renderMenu() {
   const pool = poolCount(), last = e.log[e.log.length - 1];
   const start = e.created, dur = Math.max(0, Math.round((Date.now() - start) / 60000));
   const tiles = [
-    ['map', 'Lagekarte', `${veh} Zeichen · Grundriss ${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? `, ${done}/${rooms.length} Räume durchsucht` : ''}`, '#e30613'],
+    ['map', 'Lagekarte', `${veh} Zeichen · Grundriss ${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? `, ${done}/${rooms.length} Räume durchsucht` : ''}`, '#c8102e'],
     ['forces', 'Kräfte', t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
     ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
     ['weather', 'Wetter', e.weather?.cur ? `Wind ${windText(e.weather).replace(/ \(\d+°\)/, '').replace(/ \(Bft \d+\)/, '')}` : 'Wind, Temperatur, Warnungen', '#0057b8'],
@@ -291,7 +330,8 @@ function renderMenu() {
     <div class="menu-head">
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
-      <button class="btn" data-menu="meta">Einsatzdaten</button></div>
+      <div class="menu-head-btns"><button class="btn" data-menu="meta">Einsatzdaten</button>
+      ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>'}</div></div>
     <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     <div class="tiles small">
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
@@ -304,6 +344,8 @@ $('#menuView').addEventListener('click', e => {
   if (a === 'meta') editMeta();
   if (a === 'rec') recordDlg();
   if (a === 'plans') planLibDlg();
+  if (a === 'close') closeEinsatz();
+  if (a === 'closed') closedDlg();
   if (a === 'log') { setMode('map'); document.body.classList.add('log-open'); setTimeout(resizeMap, 260); }
 });
 
@@ -407,6 +449,9 @@ $('#menuBtn').addEventListener('click', () => {
       <button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
       <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
+      <button class="list-btn" data-a="doku">Dokumentation: Fahrzeug, OneDrive, PIN, Messgerät…</button>
+      ${S.e && !S.e.closed ? '<button class="list-btn" data-a="close">Einsatz abschließen und exportieren…</button>' : ''}
+      ${S.e?.closed ? '<button class="list-btn" data-a="closed">Abgeschlossenen Einsatz exportieren…</button>' : ''}
       <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
       <button class="list-btn" data-a="help">Kurzanleitung</button>
       <button class="list-btn" data-a="dsgvo">Datenschutz</button>
@@ -424,6 +469,9 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
     if (a === 'dsgvo') privacy();
+    if (a === 'doku') withDoku(ed => ed.settings());
+    if (a === 'close') closeEinsatz();
+    if (a === 'closed') closedDlg();
     if (a === 'upd') hardUpdate();
   });
 });
@@ -515,7 +563,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '35';
+export const APP_VERSION = '36';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -552,7 +600,7 @@ showHome();
 window.Lagekarte = {
   rooms: () => (S.e ? listRooms(S.e, roomArea) : []),
   // Einsatzdaten für die Doku (ohne Mitteiler/Bemerkung – die bleiben nur im Speicher, s. takeFax)
-  einsatz: () => S.e && { id: S.e.id, created: S.e.created, ...(S.e.alarm || {}), stichwort: S.e.alarm?.stichwort || S.e.stichwort || S.e.title, strasse: S.e.alarm?.strasse || S.e.ort || '' },
+  einsatz: () => S.e && { id: S.e.id, created: S.e.created, ...(S.e.alarm || {}), stichwort: S.e.alarm?.stichwort || S.e.stichwort || S.e.title, strasse: S.e.alarm?.strasse || S.e.ort || '', closed: S.e.closed || null },
   // Fahrzeug dieses Tablets – gilt für Lagekarte und Doku gemeinsam
   vehicle: () => (prefs.myVeh ? (prefs.myVeh.text || prefs.myVeh.label || '') : ''),
   setVehicle: name => { name = String(name || '').trim(); if (!name) return; prefs.myVeh = { key: prefs.myVeh?.key || Math.random().toString(36).slice(2, 10), sym: prefs.myVeh?.sym || 'fw-hlf', label: prefs.myVeh?.label || '', ...prefs.myVeh, text: name }; savePrefs(); },
@@ -562,6 +610,10 @@ window.Lagekarte = {
   readFax: async file => bestFax(await readFaxImage(file)),
   takeFax: id => { const f = pendingFax && pendingFax.id === id ? pendingFax.data : null; pendingFax = null; return f; },
   resolve: text => (S.e ? resolveRoomVars(text, S.e, roomArea) : text),
+  // Doku ist entsperrt und bereit für Aufrufe aus der Lagekarte
+  dokuReady: () => dokuWait.splice(0).forEach(r => r()),
+  // Doku hat den Einsatz abgeschlossen
+  onClosed: id => onClosed(id),
 };
 // Beitritts-Link (#join=…)
 function checkJoinHash() {

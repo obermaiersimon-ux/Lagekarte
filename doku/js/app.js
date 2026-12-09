@@ -147,10 +147,29 @@
     if (LK && lkId) await openLinked();
     await render();
     runQueue();
+    // Schnittstelle für die Lagekarte: Einstellungen, Abschließen und ZIP aus dem Menü der Gesamt-App
+    if (LK) {
+      window.EDEmbed = {
+        settings: async () => { if (await requirePin('Die Einstellungen der Dokumentation sind mit der PIN geschützt.')) settings(); },
+        close: async () => {
+          if (lkId && (view.name !== 'einsatz')) { await openLinked(); await render(); }
+          const b = document.querySelector('#close');
+          if (b) { b.click(); return true; }
+          // Schon in der Doku abgeschlossen: Lagekarte trotzdem als abgeschlossen markieren
+          if (LK.onClosed) LK.onClosed(lkId);
+          return false;
+        },
+        zip: async () => { if (lkId && view.name !== 'einsatz') { await openLinked(); await render(); } if (view.name === 'einsatz') return zipEinsatz(view.id); },
+        status: async () => { const e = view.name === 'einsatz' ? await Repo.einsatz(view.id) : null; return { status: e?.status, cloud: Cloud.ready() ? (await Cloud.status()).in : null }; },
+      };
+      LK.dokuReady && LK.dokuReady();
+    }
   }
   // Zum Einsatz der Lagekarte gehörenden Doku-Einsatz öffnen bzw. anlegen (Daten aus Lagekarte und Alarmfax)
   async function openLinked() {
     let e = (await Repo.einsaetze()).find(x => x.lk === lkId && !x.locked);
+    // Abgeschlossener und bereits in OneDrive versiegelter Einsatz: keinen neuen anlegen
+    if (!e && LK.einsatz && LK.einsatz()?.closed) { view = { name: 'home' }; return; }
     if (!e) {
       const info = (LK.einsatz && LK.einsatz()) || {}, fax = (LK.takeFax && LK.takeFax(lkId)) || {};
       e = { id: C.uid(), start: info.created || Date.now(), status: 'offen', lk: lkId };
@@ -414,6 +433,7 @@
         if (LK && LK.report && e.lk) { const okb = m.querySelector('#ok'); okb.disabled = true; okb.textContent = 'Lage wird übernommen …'; try { e.lage = await LK.report(); } catch (err) { toast('Lagekarte konnte nicht übernommen werden: ' + err.message, 5000); } }
       }
       await Repo.saveEinsatz(e); m.remove(); await render();
+      if (closing && LK && LK.onClosed && e.lk) LK.onClosed(e.lk);
       if (closing) runQueue();
     };
   }

@@ -7,13 +7,13 @@ import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload, safeName, fmtTi
 export const STATUS = {
   anfahrt: { name: 'Anfahrt', color: '#8a8f98' },
   vorort: { name: 'Am Einsatzort', color: '#0a84ff' },
-  einsatz: { name: 'Im Einsatz', color: '#e30613' },
+  einsatz: { name: 'Im Einsatz', color: '#c8102e' },
   bereit: { name: 'Bereitstellung', color: '#f5a623' },
   ab: { name: 'Abgerückt', color: '#3a3d44' },
 };
 const ORDER = ['einsatz', 'vorort', 'bereit', 'anfahrt', 'ab'];
 const ORGS = { fw: 'Feuerwehr', rd: 'Rettungsdienst', thw: 'THW', pol: 'Polizei', sonst: 'Sonstige' };
-export const SEC_COLORS = ['#e30613', '#0057b8', '#009640', '#ff7f00', '#7b2cbf', '#00a3a3', '#c2185b', '#6d4c41'];
+export const SEC_COLORS = ['#c8102e', '#0057b8', '#009640', '#ff7f00', '#7b2cbf', '#00a3a3', '#c2185b', '#6d4c41'];
 // Übliche Fahrzeuge mit Standardbesatzung [Führer, Unterführer, Mannschaft] und Atemschutzgeräteträgern
 export const TYPES = {
   'KdoW': [1, 0, 0, 0], 'ELW 1': [1, 0, 2, 0], 'ELW 2': [1, 1, 4, 0],
@@ -382,7 +382,7 @@ export function radioSVG(forExport = false) {
   } else {
     g += `<text x="${W / 2}" y="${busY + 30}" text-anchor="middle" font-size="15" fill="#666">Noch keine Einsatzabschnitte – mit „+ Abschnitt“ anlegen.</text>`;
   }
-  const head = forExport ? `<rect width="8" height="70" fill="#e30613"/><text x="22" y="32" font-size="22" font-weight="800">${esc(e.title)} – Funkskizze</text>
+  const head = forExport ? `<rect width="8" height="70" fill="#c8102e"/><text x="22" y="32" font-size="22" font-weight="800">${esc(e.title)} – Funkskizze</text>
     <text x="22" y="56" font-size="13" fill="#555">${esc([e.stichwort, e.ort].filter(Boolean).join(' · '))}</text>
     <text x="${W - 16}" y="32" font-size="13" text-anchor="end" fill="#555">Stand ${esc(fmtDateTime(S.view?.t ?? Date.now()))}</text>` : '';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Helvetica, Arial, sans-serif" class="radio-svg">${forExport ? '<rect width="100%" height="100%" fill="#fff"/>' : ''}${head}${g}</svg>`;
