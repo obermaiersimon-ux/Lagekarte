@@ -489,3 +489,11 @@ body[data-mode=present] .plan-hint-box:not(.placed) { left: 14px; top: 56px; }
 .oc-foot { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: center; }
 .oc-sel { flex: 1; min-width: 0; height: 34px; padding: 4px 8px; font-size: 13px; }
 body[data-mode=present] .oc-btn, body[data-mode=present] .oc-foot { display: none; }
+/* Dokumentation (Einsatzdoku eingebettet) */
+body[data-mode=doku] #dokuView { display: block; }
+body[data-mode=present] #dokuView { display: none !important; }
+.doku-frame { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+body[data-mode=doku] #exportBtn, body[data-mode=doku] #undoBtn, body[data-mode=doku] #redoBtn { visibility: hidden; }
+.fax-box { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 8px 12px; }
+.fax-box summary { font-weight: 600; cursor: pointer; }
+.fax-box textarea { width: 100%; margin: 6px 0; font-family: ui-monospace, monospace; font-size: 13px; }

@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://server.arcgisonline.com https://tile.openstreetmap.org https://sgx.geodatenzentrum.de; connect-src 'self' data: blob: https://api.brightsky.dev https://api.open-meteo.com https://nominatim.openstreetmap.org https://server.arcgisonline.com https://tile.openstreetmap.org https://sgx.geodatenzentrum.de https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; font-src 'self' data:; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://server.arcgisonline.com https://tile.openstreetmap.org https://sgx.geodatenzentrum.de; connect-src 'self' data: blob: https://api.brightsky.dev https://api.open-meteo.com https://nominatim.openstreetmap.org https://server.arcgisonline.com https://tile.openstreetmap.org https://sgx.geodatenzentrum.de https://*.supabase.co wss://*.supabase.co; worker-src 'self' blob:; font-src 'self' data:; media-src 'self' blob: data:; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Lagekarte</title>
@@ -50,6 +50,7 @@
       <button data-mode="forces">Kräfte</button>
       <button data-mode="radio">Funkskizze</button>
       <button data-mode="weather">Wetter</button>
+      <button data-mode="doku">Doku</button>
       <button data-mode="present">Präsentation</button>
     </div>
     <div class="seg sub" id="subSeg">
@@ -97,6 +98,7 @@
     <section id="forceView" class="view pageview"></section>
     <section id="radioView" class="view pageview"></section>
     <section id="weatherView" class="view pageview"></section>
+    <section id="dokuView" class="view"></section>
   </main>
 </section>
 

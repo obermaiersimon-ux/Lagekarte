@@ -1,7 +1,7 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
 import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg } from './floormode.js';
-import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel } from './kraefte.js';
+import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName } from './wetter.js';
 import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
 import { recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
@@ -9,7 +9,8 @@ import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
-import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName } from './util.js';
+import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
+import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName, uid } from './util.js';
 // Formulare werden nie abgeschickt (Enter in Feldern darf die Seite nicht neu laden)
 document.addEventListener('submit', e => e.preventDefault(), true);
 
@@ -50,22 +51,41 @@ $('#einsatzList').addEventListener('click', async e => {
 });
 
 $('#newBtn').addEventListener('click', async () => {
+  let fax = null;
   const mode = await beforeNew();
   if (!mode || mode === 'join') return;
   const now = new Date();
   const body = `<form class="form">
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
+    <details class="fax-box"><summary>Alarmfax einlesen (optional)</summary>
+      <p class="hint">Ins Feld tippen › „Text scannen“ › Kamera aufs Fax › „Einfügen“. Der Text wird nur auf diesem iPad ausgewertet und nicht gespeichert.</p>
+      <textarea class="input" name="fax" rows="4" placeholder="Faxtext hier scannen oder einfügen…" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+      <button type="button" class="btn small" data-a="fax">Daten übernehmen</button> <span class="hint fax-st"></span></details>
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
-    onOpen: api => setTimeout(() => api.body.querySelector('input').focus(), 60),
+    onOpen: api => {
+      setTimeout(() => api.body.querySelector('input').focus(), 60);
+      api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
+        const ta = api.body.querySelector('[name=fax]'), r = window.parseFax ? window.parseFax(ta.value) : null;
+        const n = r ? Object.values(r).filter(Boolean).length : 0;
+        api.body.querySelector('.fax-st').textContent = n ? `${n} Angaben erkannt – bitte prüfen` : 'Nichts erkannt – bitte erneut scannen';
+        if (!n) return;
+        fax = r; ta.value = '';
+        const fm = api.body.querySelector('form');
+        const sw = String(r.schlagwort || '').replace(/^#?[A-Z]{1,3}\d{3,5}#/, '').replace(/#/g, ' ').trim();
+        fm.elements.title.value = [r.stichwort, sw].filter(Boolean).join(' – ') || fm.elements.title.value;
+        fm.elements.ort.value = [r.strasse, r.ort].filter(Boolean).join(', ') || fm.elements.ort.value;
+      });
+    },
     buttons: [
       { label: 'Abbrechen' },
       { label: 'Anlegen', cls: 'primary', onClick: api => {
         const f = new FormData(api.body.querySelector('form'));
         const title = f.get('title').trim();
-        const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: '' });
+        const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: fax?.stichwort || '' });
+        if (fax) applyFax(e, fax);
         openEinsatz(e.id, true);
         if (mode === 'new') startForUnit(S.e);
       } },
@@ -150,8 +170,36 @@ function setMode(m) {
   else if (m === 'floor') openFloor();
   else if (m === 'forces') renderForces();
   else if (m === 'radio') renderRadio();
+  else if (m === 'doku') openDoku();
   else if (m === 'weather') { renderWeather(); if (Date.now() - (S.e?.weather?.t || 0) > 10 * 60e3) refreshWeather(false); }
   else { openMap(); openFloor(); renderPresent(); }
+}
+
+// ---------------------------------------------------------------- Alarmfax beim Einsatzstart
+// Vollständige Faxdaten (inkl. Mitteiler) nur im Arbeitsspeicher, bis die Doku sie verschlüsselt übernimmt
+let pendingFax = null;
+const FUNK_TYP = [[/^10$/, 'KdoW'], [/^11$/, 'ELW 1'], [/^12$/, 'ELW 2'], [/^14$/, 'MTW'], [/^2\d$/, 'TLF 3000'], [/^3\d$/, 'DLK 23-12'], [/^4\d$/, 'LF 20'], [/^61$/, 'RW']];
+function applyFax(e, r) {
+  pendingFax = { id: e.id, data: r };
+  e.alarm = { nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
+  // Alarmierte Einsatzmittel landen als „Anfahrt“ im Pool der Funkskizze
+  e.forces ||= [];
+  for (const name of String(r.einsatzmittel || '').split(/\s*,\s*/).filter(Boolean)) {
+    const m = name.match(/(\d{1,2})\/\d{1,2}/), typ = (m && FUNK_TYP.find(([rx]) => rx.test(m[1]))?.[1]) || '';
+    const d = TYPES[typ] || [0, 1, 2, 0];
+    e.forces.push({ id: uid(), t: Date.now(), typ, name, org: 'fw', staerke: d.slice(0, 3), pa: d[3], status: 'anfahrt', sec: null, funk: '', auftrag: '' });
+  }
+  e.log.push({ id: uid(), t: Date.now(), text: `Alarmfax übernommen${r.nr ? ' – Einsatz-Nr. ' + r.nr : ''}${e.forces.length ? ` · ${e.forces.length} Einsatzmittel` : ''}` });
+  saveEinsatz(e);
+}
+
+// ---------------------------------------------------------------- Dokumentation (Einsatzdoku, eingebettet)
+function openDoku() {
+  const v = $('#dokuView'); if (!S.e) return;
+  let f = v.querySelector('iframe');
+  if (f && f.dataset.e === S.e.id) return;
+  v.innerHTML = '<iframe class="doku-frame" title="Einsatzdoku"></iframe>';
+  f = v.querySelector('iframe'); f.dataset.e = S.e.id; f.src = 'doku/index.html#lk=' + S.e.id;
 }
 
 // ---------------------------------------------------------------- Startmenü (Kacheln)
@@ -163,6 +211,7 @@ const TILE_ICONS = {
   forces: TI('<rect x="2" y="7" width="15" height="9" rx="1"/><path d="M17 10h3l2 3v3h-5"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="17.5" cy="17.5" r="1.8"/>'),
   radio: TI('<rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v3M5 14v-3h14v3"/><rect x="2" y="14" width="6" height="5" rx="1"/><rect x="9" y="14" width="6" height="5" rx="1"/><rect x="16" y="14" width="6" height="5" rx="1"/>'),
   weather: TI('<path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h8"/>'),
+  doku: TI('<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 13h8M8 17h5"/><circle cx="15.5" cy="16.5" r="0"/>'),
   present: TI('<rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 4v13M8 21h8M12 17v4"/>'),
   plans: TI('<path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><rect x="7" y="11" width="10" height="7"/><path d="M7 14h5v4"/>'),
   log: TI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
@@ -181,6 +230,7 @@ function renderMenu() {
     ['forces', 'Kräfte', t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
     ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
     ['weather', 'Wetter', e.weather?.cur ? `Wind ${windText(e.weather).replace(/ \(\d+°\)/, '').replace(/ \(Bft \d+\)/, '')}` : 'Wind, Temperatur, Warnungen', '#0057b8'],
+    ['doku', 'Dokumentation', 'Fotos, Einsatztagebuch, Messprotokoll', '#5b21b6'],
     ['present', 'Präsentation', 'Alles auf einen Blick für den großen Bildschirm', '#34c759'],
     ['plans', 'Feuerwehrpläne', (() => { const n = nearPlans(e); return n.length ? `In der Nähe: ${n.map(p => p.name).join(', ')}` : `${allPlans().length} Objekt${allPlans().length === 1 ? '' : 'e'} – keiner in der Nähe`; })(), '#c2185b'],
     ['log', 'Einsatzverlauf', last ? hhmm(last.t) + ' ' + last.text : '', '#6b7280'],
@@ -413,7 +463,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '30';
+export const APP_VERSION = '31';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -447,6 +497,9 @@ showHome();
 // Schnittstelle für spätere Module (z. B. Atemschutzüberwachung, Messprotokoll): Räume als Variablen
 window.Lagekarte = {
   rooms: () => (S.e ? listRooms(S.e, roomArea) : []),
+  // Einsatzdaten für die Doku (ohne Mitteiler/Bemerkung – die bleiben nur im Speicher, s. takeFax)
+  einsatz: () => S.e && { id: S.e.id, created: S.e.created, ...(S.e.alarm || {}), stichwort: S.e.alarm?.stichwort || S.e.stichwort || S.e.title, strasse: S.e.alarm?.strasse || S.e.ort || '' },
+  takeFax: id => { const f = pendingFax && pendingFax.id === id ? pendingFax.data : null; pendingFax = null; return f; },
   resolve: text => (S.e ? resolveRoomVars(text, S.e, roomArea) : text),
 };
 // Beitritts-Link (#join=…)
