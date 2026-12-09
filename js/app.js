@@ -515,7 +515,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '34';
+export const APP_VERSION = '35';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -540,7 +540,7 @@ async function hardUpdate() {
   } catch {}
   location.reload();
 }
-$('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <a href="#" id="hardUpdate">App aktualisieren</a> · <a href="https://github.com/obermaiersimon-ux/Lagekarte/archive/refs/heads/main.zip" target="_blank" rel="noopener">App als ZIP herunterladen</a>`);
+$('.home-foot').insertAdjacentHTML('beforeend', ` · Version ${APP_VERSION} · <a href="#" id="hardUpdate">App aktualisieren</a>`);
 $('#hardUpdate').addEventListener('click', e => { e.preventDefault(); hardUpdate(); });
 // Persistenten Speicher anfragen (Safari löscht sonst ggf. nach längerer Nichtnutzung)
 navigator.storage?.persist?.().catch(() => {});

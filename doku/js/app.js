@@ -427,9 +427,11 @@
     else if (!Cloud.ready()) body = '<p class="m0">OneDrive ist noch nicht eingerichtet (Einstellungen).</p>';
     else if (!s.in) body = '<p class="m0">Für den Upload bitte bei OneDrive anmelden.</p><button class="btn p mt" id="login">Bei OneDrive anmelden</button>';
     else body = `<p class="m0 mut">Ziel: ${esc(cfg().folder)}/${esc(folderName(e))}</p><button class="btn p mt" id="upnow" ${busy[e.id] ? 'disabled' : ''}>Jetzt hochladen</button>`;
+    if (!e.locked) body += `<div class="row mt"><button class="btn" id="zipnow" ${busy['zip' + e.id] ? 'disabled' : ''}>${e.status === 'offen' ? 'Zwischenstand als ZIP speichern' : 'Einsatzordner als ZIP speichern'}</button></div><p class="small mut m0">Gleicher Ordner wie in OneDrive (Fotos mit Wasserzeichen, Einsatztagebuch, Messprotokoll) – zum Speichern auf dem iPad, z. B. in „Dateien“.</p>`;
     c.innerHTML = `<h3>OneDrive</h3><div class="mt">${body}</div><div class="bar" ${busy[e.id] ? '' : 'hidden'}><i id="upbar"></i></div><div class="status" id="upst"></div>${e.upload && e.upload.error && e.status !== 'hochgeladen' ? `<div class="status err">Letzter Versuch: ${esc(e.upload.error)}</div>` : ''}`;
     if ($('#login')) $('#login').onclick = () => Cloud.login();
     if ($('#upnow')) $('#upnow').onclick = () => uploadEinsatz(e.id);
+    if ($('#zipnow')) $('#zipnow').onclick = () => zipEinsatz(e.id);
     if ($('#dellocal')) $('#dellocal').onclick = async () => { await Repo.deleteEinsatz(e.id); view = { name: 'home' }; render(); };
   }
   const prog = (id, txt, frac) => { if (!cur || cur.e.id !== id) return; const s = $('#upst'), b = $('#upbar'); if (s) s.textContent = txt; if (b) { b.parentNode.hidden = false; b.style.width = Math.round(frac * 100) + '%'; } };
@@ -439,6 +441,33 @@
     for (const e of await Repo.einsaetze()) if (e.status === 'abgeschlossen' && !busy[e.id]) await uploadEinsatz(e.id);
   }
   window.addEventListener('online', runQueue);
+
+  // Einsatzordner als ZIP auf dem Gerät speichern (Inhalt wie beim OneDrive-Upload)
+  async function zipEinsatz(id) {
+    const key = 'zip' + id; if (busy[key]) return; busy[key] = 1;
+    try {
+      const e = await Repo.einsatz(id), fotos = await Repo.fotos(id), notes = await Repo.notizen(id);
+      if (cur && cur.e.id === id && e.status === 'offen' && e.lk && LK && LK.report) { prog(id, 'Lage aus der Lagekarte wird übernommen …', 0); try { e.lage = await LK.report(); } catch (err) {} }
+      const root = folderName(e), files = [], pdfImgs = {}, total = fotos.length + 2; let step = 0;
+      for (const f of fotos) {
+        prog(id, `Foto ${f.nr} von ${fotos.length} wird vorbereitet …`, step++ / total);
+        const info = { nr: e.nr, fotoNr: f.nr, ts: f.ts, kommentar: f.kommentar, fahrzeug: st.fahrzeug, uebung: e.uebung }, full = await Repo.full(f.id);
+        pdfImgs[f.id] = await Media.watermark(full, info, logoImg, 1400, .78);
+        files.push({ name: `${root}/Fotos/${filePrefix(e)}_Foto_${p3(f.nr)}.jpg`, blob: await Media.withExif(await Media.watermark(full, info, logoImg), info) });
+      }
+      prog(id, 'Einsatztagebuch (PDF) wird erstellt …', step++ / total);
+      const settings = { ...st, wehr: WEHR, lim: lim(), gase: GASE }, logoPng = await (await fetch(LOGO)).arrayBuffer();
+      files.push({ name: `${root}/${filePrefix(e)}_Einsatztagebuch.pdf`, blob: await Media.report({ e, fotos, notes, settings, logoPng, images: pdfImgs }) });
+      if (e.mess && e.mess.list.length) files.push({ name: `${root}/${filePrefix(e)}_Messprotokoll.pdf`, blob: await Media.report({ e, fotos: [], notes: [], settings, logoPng, images: {}, mode: 'mess' }) });
+      prog(id, 'ZIP wird erstellt …', step / total);
+      const zip = await Media.zip(files), fname = `${clean(root.split('/').filter(Boolean).slice(-2).join('_'))}.zip`;
+      const file = new File([zip], fname, { type: 'application/zip' });
+      prog(id, 'Fertig.', 1);
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: fname }); } catch (err) { if (err.name !== 'AbortError') throw err; } }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = fname; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+    } catch (err) { toast('ZIP konnte nicht erstellt werden: ' + err.message, 6000); }
+    finally { delete busy[key]; if (cur && cur.e.id === id) renderUpload(); }
+  }
 
   async function uploadEinsatz(id) {
     if (busy[id]) return; busy[id] = 1;
