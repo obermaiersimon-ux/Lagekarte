@@ -6,9 +6,10 @@
 // - Das startende Tablet ist Host; die Rolle kann (unter Stammgeräten) übergeben oder übernommen werden.
 import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
-import { configured, setupDlg, api, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
+import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
 import * as E2E from './e2e.js';
+import { showQR, scanQR } from './qr.js';
 
 let sb = null, chU = null, active = null, activeU = 0, online = [], members = [], ustate = 'off';
 let app = { open: () => {}, home: () => {} }, following = null, poll = null;
@@ -232,7 +233,7 @@ async function createUnit() {
   if (!configured()) return setupDlg(createUnit);
   const name = await promptDlg('Neue Einheit', '', 'Name, z. B. FF Taufkirchen');
   if (!name) return;
-  try { sb = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message + ' – sind anonyme Anmeldungen in Supabase erlaubt?', 6000); }
+  try { sb = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + sbError(err), 9000); }
   const { data, error } = await sb.rpc('lk_create_unit', { p_name: name, p_dev: myName() });
   if (error) return toast('Fehler: ' + error.message, 6000);
   prefs.unit = { id: data.id, key: data.fixed_key, ek: E2E.newKey(), name, role: 'fixed' };
@@ -255,11 +256,13 @@ export async function unitDlg() {
   if (!U()?.id) {
     const sh = sheet({ title: 'Einheit', body: `<div class="hint">Eine <b>Einheit</b> verbindet die Tablets deiner Feuerwehr. <b>Stammgeräte</b> sind automatisch freigegeben und immer verbunden. <b>Gast-Tablets</b> (z. B. Nachbarwehr, Kreisbrandmeister) müssen von einem Stammgerät freigegeben werden. Startet ein Tablet einen Einsatz, werden alle anderen automatisch eingebucht.</div>
       <div class="list"><button class="list-btn" data-a="new">Neue Einheit anlegen (einmalig, auf dem ersten Tablet)</button>
+      <button class="list-btn" data-a="scan">📷 Einheit beitreten: Einladungs-QR-Code scannen</button>
       <button class="list-btn" data-a="join">Einheit beitreten (Einladungslink einfügen)</button></div>` });
     sh.body.addEventListener('click', async ev => {
       const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return;
       sh.close();
       if (a === 'new') createUnit();
+      if (a === 'scan') { const t = await scanQR('Einladung scannen', x => /[#&]unit=/.test(x)); if (t) joinUnit(t); }
       if (a === 'join') { const c = await promptDlg('Einheit beitreten', '', 'Einladungslink einfügen'); if (c) joinUnit(c); }
     });
     return;
@@ -320,9 +323,11 @@ export async function unitDlg() {
     if (a === 'inv-fixed' || a === 'inv-guest') {
       const l = await inviteLink(a === 'inv-fixed' ? 'fixed' : 'guest'); if (!l) return;
       const title = a === 'inv-fixed' ? `Lagekarte – Stammgerät ${U().name}` : `Lagekarte – Gast bei ${U().name}`;
-      if (navigator.share) navigator.share({ title, url: l }).catch(() => {});
-      else navigator.clipboard?.writeText(l).then(() => toast('Link kopiert'), () => toast(l, 8000));
       window.__lastInvite = l;
+      showQR(a === 'inv-fixed' ? 'Stammgerät hinzufügen' : 'Gast-Tablet einladen', l,
+        `Auf dem neuen Tablet in der App: „Einheit einrichten“ → „Einladungs-QR-Code scannen“. ${a === 'inv-fixed' ? 'Der Code gibt vollen Zugriff – nicht fotografieren oder weitergeben.' : 'Das Gast-Tablet muss danach hier freigegeben werden.'}`,
+        [{ label: 'Link teilen…', onClick: () => { if (navigator.share) navigator.share({ title, url: l }).catch(() => {}); else navigator.clipboard?.writeText(l).then(() => toast('Link kopiert'), () => toast(l, 8000)); return false; } },
+         { label: 'Fertig', cls: 'primary' }]);
       return;
     }
     sh.close();

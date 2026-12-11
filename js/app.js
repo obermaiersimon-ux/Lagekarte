@@ -8,7 +8,7 @@ import { capture, recordDlg, recState, startRecording, viewBar, bindViewBar, lea
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, endForAll, isHost, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
-import { connect as syncConnect, disconnect as syncDisconnect, setupDlg } from './sync.js';
+import { connect as syncConnect, disconnect as syncDisconnect, setupDlg, parseSetup } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
 import { parseAlarmFax, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName, uid } from './util.js';
@@ -651,7 +651,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
 // auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
-export const APP_VERSION = '51';
+export const APP_VERSION = '52';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -725,6 +725,10 @@ window.Lagekarte = {
 // Beitritts-Link (#join=…)
 function checkJoinHash() {
   if (location.hash.startsWith('#unit=')) { const h = location.hash; history.replaceState(null, '', location.pathname); joinUnit(h); return; }
+  if (location.hash.startsWith('#sb=')) {
+    const d = parseSetup(location.hash); history.replaceState(null, '', location.pathname);
+    if (d) { prefs.sb = d; savePrefs(); toast('Supabase-Zugangsdaten übernommen – jetzt „Einheit einrichten“', 5000); }
+  }
 }
 initUnit({ open: id => openEinsatz(id), home: () => showHome() });
 checkJoinHash();
