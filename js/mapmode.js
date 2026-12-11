@@ -1,4 +1,5 @@
 /* global L */
+import { drawAfs } from './afs.js';
 import { S, commit, snapshot, persist, emit, prefs, savePrefs } from './state.js';
 import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
 import { recordDlg } from './record.js';
@@ -49,7 +50,7 @@ const KIND_NAME = { arrow: 'Pfeil', line: 'Linie', barrier: 'Absperrung', area: 
 const WEIGHT = { arrow: 6, line: 5, barrier: 7, free: 4, area: 3 };
 const SYM_PX = { s: 34, m: 46, l: 64 };
 
-let map, objLayer, baseLayers = [], locLayer, planLayer, hydLayer, imgLayer = null;
+let map, objLayer, baseLayers = [], locLayer, planLayer, hydLayer, afsLayer, imgLayer = null;
 let inited = false, tool = 'select', placingSym = null, placingForce = null;
 let stroke = null;
 
@@ -105,6 +106,8 @@ function init() {
   planLayer = L.layerGroup().addTo(map);
   map.createPane('hyd').style.zIndex = 380;   // unter den eigenen Zeichen (markerPane 600)
   hydLayer = L.layerGroup().addTo(map);
+  afsLayer = L.layerGroup().addTo(map);
+  window.addEventListener('lk:afs', () => { if (inited) drawAfs(L, afsLayer); });
   map.on('moveend', hydSoon);
   window.addEventListener('lk:plans', () => { if (S.e) render(); });
   bindObjCard($('#planHint'));
@@ -344,6 +347,7 @@ export function render() {
   const order = { area: 0, free: 1, line: 1, barrier: 1, arrow: 2, text: 3, symbol: 4 };
   const objs = OBJ().slice().sort((a, b) => order[a.kind] - order[b.kind]);
   for (const o of objs) drawObj(eff(o));
+  drawAfs(L, afsLayer);
   planLayer.clearLayers();
   for (const p of plans()) if (p.ll) {
     L.marker(p.ll, { icon: L.divIcon({ className: 'fwp-icon', iconSize: [34, 24], iconAnchor: [17, 12], html: `<div class="fwp" title="${esc(p.name)}">FwP</div>` }), keyboard: false, zIndexOffset: -100 })
@@ -664,6 +668,17 @@ export async function locateEinsatz(q) {
     await new Promise(r => setTimeout(r, 1100));
   }
   return false;
+}
+// Adresse → Koordinaten (Nominatim, mit Rückfallstufen); null wenn nichts gefunden
+export async function geocode(q) {
+  if (!q || navigator.onLine === false) return null;
+  for (const v of [...new Set(searchVariants(q))]) {
+    try {
+      const x = (await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de&countrycodes=de&q=${encodeURIComponent(v)}`)).json())[0];
+      if (x) return [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)];
+    } catch { return null; }
+  }
+  return null;
 }
 function searchVariants(q) {
   const a = q.replace(/\s*\([^)]*\)/g, '').replace(/\s+[-–]\s+[^,]*$/, '').replace(/\s+/g, ' ').trim();

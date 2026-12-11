@@ -11,6 +11,7 @@ import { symbolById } from './symbols.js';
 import { TYPES, matchForce } from './kraefte.js';
 import * as E2E from './e2e.js';
 import { showQR, scanQR } from './qr.js';
+import * as AFS from './afs.js';
 
 let sb = null, chU = null, active = null, activeU = 0, online = [], members = [], ustate = 'off';
 let app = { open: () => {}, home: () => {} }, following = null, poll = null;
@@ -22,6 +23,7 @@ export const unitReady = () => !!(U()?.id && configured() && ustate === 'ok');
 const myUid = () => sb?._uid;
 export const isHost = () => !!active && !!myUid() && active.host === myUid();
 // Gemeinsamer Einsatz der Einheit, dieses Tablet ist nicht Host: Abschließen/Beenden nur beim Host
+export const pendingCount = () => isFixed() ? members.filter(m => m.status === 'pending').length : 0;
 export const notHost = () => !!active && S.e?.sync?.room === active.room && !isHost();
 const isFixed = () => U()?.role === 'fixed' && ustate === 'ok';
 function myName() {
@@ -100,6 +102,7 @@ async function refresh() {
 }
 function guestDone() {
   const n = U()?.name || 'Einheit';
+  if (AFS.vehicleActive()) AFS.stopVehicle();
   if (S.e?.sync?.unit === U()?.id) app.home();
   leave(true);
   toast(`Gastzugang bei „${n}“ beendet – die Verbindung wurde getrennt`, 6000);
@@ -113,7 +116,7 @@ export function track() {
 }
 async function loadMembers() {
   const { data } = await sb.from('lk_members').select('uid,name,role,status,updated').eq('unit', U().id);
-  if (data) { members = data; render(); }
+  if (data) { members = data; render(); window.dispatchEvent(new Event('lk:afs')); }
 }
 async function fetchActive() {
   if (!sb || ustate !== 'ok') return;
@@ -133,6 +136,7 @@ function setActive(a, u) {
   active = a; activeU = u;
   prefs.unitActive = { a, u }; savePrefs();
   render(); track(); window.dispatchEvent(new Event('lk:unit'));
+  if (!a && AFS.vehicleActive()) { AFS.stopVehicle(`Die AFS-Lage „${prev?.title || ''}“ wurde beendet`); return; }
   if (!a && prev?.room && S.e?.sync?.room === prev.room) {
     toast(`Einsatz „${prev.title}“ wurde vom Host beendet`, 5000);
     app.home();
@@ -145,9 +149,15 @@ function setActive(a, u) {
 }
 // Automatisch nur bei einem neu gestarteten Einsatz oder beim App-Start – wer bewusst zur
 // Startseite zurückgeht, wird nicht ständig wieder hineingezogen (Knopf auf der Startseite).
-async function follow(force = false) {
+async function follow(force = false, forceFull = false) {
   if (ustate !== 'ok' || !active?.room || S.e?.sync?.room === active.room || following === active.room) return;
   if (!force && prefs.unitFollowed === active.room) return;
+  // AFS-Lage: Fahrzeuge bekommen nur ihre Aufträge (Fahrzeug-Ansicht), nicht den ganzen Einsatz
+  if (active.afs && prefs.guestAs?.kind === 'veh' && !forceFull) {
+    prefs.unitFollowed = active.room; savePrefs();
+    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home(),
+      onWork: U()?.role === 'fixed' ? () => follow(true, true) : null });
+  }
   following = active.room;
   prefs.unitFollowed = active.room; savePrefs();
   toast(`Eingebucht in Einsatz „${active.title}“`, 4000);
@@ -313,7 +323,7 @@ export async function startForUnit(e) {
   prefs.unitFollowed = e.sync.room; savePrefs();
   localStorage.removeItem('lk:sync:' + e.id);
   await syncConnect(e);
-  const ok = await writeActive({ room: e.sync.room, title: e.title, ort: e.ort || '', started: Date.now(), host: myUid(), hostName: myName() });
+  const ok = await writeActive({ room: e.sync.room, title: e.title, ort: e.ort || '', started: Date.now(), host: myUid(), hostName: myName(), ...(e.afs ? { afs: true } : {}) });
   if (ok) toast('Einsatz für die Einheit gestartet – alle Tablets werden eingebucht', 4000);
   setTimeout(fetchActive, 2500);   // zwei Tablets gleichzeitig? Die zuletzt geschriebene Zeile gilt für alle.
 }
@@ -323,6 +333,7 @@ export async function endForAll() {
   const t = active.title, room = active.room;
   if (S.e?.sync?.room === active.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `Einsatz beendet (${myName()})` }));
   await new Promise(r => setTimeout(r, 800));   // Eintrag noch übertragen
+  await AFS.beforeEnd(room);   // AFS: Fotos sichern, Austauschraum löschen
   if (await writeActive(null)) {
     if (isFixed()) await sb.rpc('lk_end_guests', { p_unit: U().id });
     // Serverkopie des Einsatzes löschen: alle Tablets haben ihre eigene Kopie, auf dem Server bleibt nichts liegen
@@ -450,7 +461,7 @@ export async function unitDlg() {
   const hostCands = list.filter(m => m.role === 'fixed' && m.status === 'ok' && m.uid !== myUid() && onl.has(m.uid));
   const body = `<div class="hint">Einheit <b>${esc(U().name)}</b> · ${st} · dieses Tablet: ${U().role === 'fixed' ? 'Stammgerät' : 'Gast'}</div>
     ${active ? `<div class="unit-active"><b>${esc(active.title)}</b><span>seit ${hhmm(active.started)} · Host: ${esc(active.hostName)}${host ? ' (dieses Tablet)' : ''}</span></div>` : '<div class="hint">Kein Einsatz offen. Der nächste „Neuer Einsatz“ wird für alle Tablets gestartet.</div>'}
-    <h4 class="sub">${fixed ? 'Tablets der Einheit' : 'Tablets online'}</h4>${list.map(row).join('') || '<div class="hint">Keine Tablets.</div>'}
+    <h4 class="sub">${fixed ? 'Tablets der Einheit' : 'Tablets online'}</h4>${fixed && list.filter(m => m.status === 'pending').length > 1 ? `<button class="btn primary" data-a="okall">Alle ${list.filter(m => m.status === 'pending').length} wartenden Geräte freigeben</button>` : ''}${list.map(row).join('') || '<div class="hint">Keine Tablets.</div>'}
     ${active && host && hostCands.length ? `<h4 class="sub">Host übergeben an</h4><div class="row wrap">${hostCands.map(d => `<button class="btn" data-host="${esc(d.uid)}">${esc(d.name)}</button>`).join('')}</div>` : ''}
     <div class="list">
       ${active && S.e?.sync?.room !== active.room ? '<button class="list-btn" data-a="open">Zum laufenden Einsatz</button>' : ''}
@@ -493,6 +504,11 @@ export async function unitDlg() {
       return;
     }
     sh.close();
+    if (a === 'okall') {
+      for (const m of list.filter(x => x.status === 'pending')) await sb.rpc('lk_set_member', { p_unit: U().id, p_uid: m.uid, p_status: 'ok' });
+      if (S.e?.sync?.room && active?.room === S.e.sync.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `${list.filter(x => x.status === 'pending').length} Tablets freigegeben` }));
+      notifyMembers(); await loadMembers(); unitDlg(); return;
+    }
     if (a === 'open') follow(true);
     if (a === 'take') takeover();
     if (a === 'end') endForAll();
