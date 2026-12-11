@@ -62,6 +62,7 @@ $('#newBtn').addEventListener('click', async () => {
     <div class="fax-box">
       <div class="row"><label class="btn fax-cam">📷 Alarmfax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><span class="hint fax-st">Wird auf dem iPad gelesen (offline), Foto wird nicht gespeichert.</span></div>
       <dl class="fax-res" hidden></dl>
+      <details class="fax-raw" hidden><summary class="hint">Erkannten Text anzeigen</summary><pre></pre></details>
       <details><summary class="hint">Faxtext stattdessen einfügen</summary>
         <textarea class="input" name="fax" rows="4" placeholder="Faxtext einfügen…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
         <button type="button" class="btn small" data-a="fax">Daten übernehmen</button></details></div>
@@ -78,7 +79,8 @@ $('#newBtn').addEventListener('click', async () => {
         fm.querySelectorAll('.lv-pick .seg-btn').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
         fm.querySelector('.lv-sub').textContent = LEVELS[ev.target.value].sub + '. Weitere Module kannst du jederzeit im Einsatz zuschalten.';
       });
-      const use = (r, how) => {
+      const use = (r, how, text = '') => {
+        const raw = api.body.querySelector('.fax-raw'); raw.hidden = !text; raw.querySelector('pre').textContent = text;
         const n = r ? Object.values(r).filter(Boolean).length : 0;
         if (n < 2) { st.textContent = how === 'foto' ? 'Fax nicht lesbar – bitte gerade, formatfüllend und ohne Schatten fotografieren.' : 'Nichts erkannt – bitte prüfen.'; return; }
         fax = r;
@@ -89,13 +91,22 @@ $('#newBtn').addEventListener('click', async () => {
         const dl = api.body.querySelector('.fax-res'); dl.hidden = false;
         dl.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
         st.textContent = `${n} Angaben erkannt – bitte kurz prüfen`;
+        // Adresse nicht lesbar, aber Koordinaten: Adresse dazu nachschlagen (nur online)
+        if (r.koord && !(r.strasse || r.ort) && navigator.onLine !== false) {
+          st.textContent += ' · Adresse wird aus den Koordinaten gesucht…';
+          fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=de&lat=${r.koord.lat.toFixed(5)}&lon=${r.koord.lng.toFixed(5)}`).then(x => x.json()).then(g => {
+            const a = g?.address || {}, str = [a.road, a.house_number].filter(Boolean).join(' '), ort = [a.postcode, a.village || a.town || a.city || a.municipality].filter(Boolean).join(' ');
+            if (!fm.elements.ort.value.trim() && (str || ort)) fm.elements.ort.value = [str, ort].filter(Boolean).join(', ');
+            st.textContent = `${n} Angaben erkannt – Einsatzort aus Koordinaten ergänzt, bitte prüfen`;
+          }).catch(() => { st.textContent = `${n} Angaben erkannt – Einsatzort bitte eintragen`; });
+        } else if (!(r.strasse || r.ort)) st.textContent = `${n} Angaben erkannt – Einsatzort nicht lesbar, bitte eintragen`;
       };
       api.body.querySelector('[data-a=faxcam]').addEventListener('change', async ev => {
         const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
         st.textContent = 'Fax wird gelesen…';
         try {
           const text = await readFaxImage(file, m => { if (m.status === 'recognizing text') st.textContent = `Fax wird gelesen… ${Math.round(m.progress * 100)} %`; else if (/load/.test(m.status)) st.textContent = 'Texterkennung wird vorbereitet…'; });
-          use(bestFax(text), 'foto');
+          use(bestFax(text), 'foto', text);
         } catch (err) { st.textContent = 'Texterkennung fehlgeschlagen: ' + err.message; }
       });
       api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
@@ -210,7 +221,10 @@ function setMode(m) {
 function bestFax(text) {
   const a = parseAlarmFax(text), b = window.parseFax ? window.parseFax(text) : {};
   const n = r => Object.values(r).filter(Boolean).length;
-  return n(a) >= 3 || n(a) >= n(b) ? a : { ...a, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v)) };
+  // Feldweise: Leitstellen-Leser zuerst, Lücken aus dem Doku-Leser füllen (der kommt mit getrennten Spalten besser zurecht)
+  const m = { ...a };
+  for (const [k, v] of Object.entries(b)) if (v && !m[k]) m[k] = v;
+  return n(a) >= 3 || n(a) >= n(b) ? m : { ...a, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v)) };
 }
 // Vollständige Faxdaten (inkl. Mitteiler) nur im Arbeitsspeicher, bis die Doku sie verschlüsselt übernimmt
 let pendingFax = null;
@@ -632,7 +646,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '40';
+export const APP_VERSION = '41';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
