@@ -86,6 +86,7 @@ function init() {
   });
   bindGestures();
   new ResizeObserver(() => { if (presenting()) fit(); render(); }).observe($('#floorSvg'));
+  new ResizeObserver(() => { if (presenting()) renderPresFloors(); }).observe($('#presFloors'));
 }
 
 function setTool(t) {
@@ -140,6 +141,7 @@ function fit() {
 // ---------------------------------------------------------------- Rendern
 export function render() {
   if (!inited || !S.e || !['floor', 'present'].includes(document.body.dataset.mode)) return;
+  if (presenting()) return renderPresFloors();
   const svg = $('#floorSvg');
   const r = svg.getBoundingClientRect();
   if (!r.width || !r.height) return;
@@ -168,6 +170,31 @@ export function render() {
   $$('#floorTools [data-act=ghost]').forEach(b => b.classList.toggle('on', prefs.ghost));
   $('#floorTools [data-act=convert]').classList.toggle('pulse', fl.sketch.length > 0);
   $('#floorTools [data-act=convert]').disabled = !fl.sketch.length;
+}
+
+// Präsentation: alle Geschosse nebeneinander, ohne Bedienelemente; Durchsuchung nur als Raumfarbe + Zeichen
+let LABK = 1;
+function renderPresFloors() {
+  const box = $('#presFloors'); if (!box) return;
+  const fls = FL().filter(f => contentBounds(f));
+  if (!fls.length) { box.innerHTML = '<div class="pf-empty">Noch kein Grundriss gezeichnet.</div>'; return; }
+  const s0 = V.s; V.s = 40; LABK = 1.35;   // Raumbeschriftungen in der Übersicht etwas größer   // Strichstärken der Skizze unabhängig vom Editor-Zoom
+  // Spaltenzahl so wählen, dass die Grundrisse möglichst groß werden (breite Gebäude eher untereinander)
+  const bb = fls.map(contentBounds), pad = 0.6;
+  const gw = Math.max(...bb.map(b => b[2] - b[0])) + pad * 2, gh = Math.max(...bb.map(b => b[3] - b[1])) + pad * 2 + 0.9;
+  const R = box.getBoundingClientRect(), n = fls.length; let best = 1, bs = 0;
+  for (let c = 1; c <= n; c++) { const rows = Math.ceil(n / c), k = Math.min((R.width - 8 * (c + 1)) / c / gw, (R.height - 8 * (rows + 1)) / rows / gh); if (k > bs) { bs = k; best = c; } }
+  box.style.gridTemplateColumns = `repeat(${best}, minmax(0, 1fr))`;
+  box.innerHTML = fls.map((f0, i) => {
+    const f = f0;
+    const b = bb[i], w = b[2] - b[0] + pad * 2, h = b[3] - b[1] + pad * 2;
+    const rms = f.items.filter(i => i.type === 'room'), done = rms.filter(r => (r.search?.n || 0) > 0).length;
+    return `<figure class="pf"><svg viewBox="${f3(b[0] - pad)} ${f3(b[1] - pad)} ${f3(w)} ${f3(h)}" preserveAspectRatio="xMidYMid meet">${floorSVG(f, { dims: false })}</svg>
+      <figcaption><b>${esc(f.name)}</b>${rms.length ? `<span>${done}/${rms.length} durchsucht</span>` : ''}</figcaption></figure>`;
+  }).join('');
+  V.s = s0; LABK = 1;
+  const north = NORTH();
+  $('#presFloorsN').innerHTML = north ? `<svg viewBox="-34 -40 68 74" width="40" height="44">${compassSVG(0, 0, 26)}</svg>` : '';
 }
 
 function renderTabs() {
@@ -248,7 +275,7 @@ function itemSVG(it, isSel, fl) {
     return `<text x="${it.x}" y="${it.y}" font-size="${it.size || 0.45}" text-anchor="middle" dominant-baseline="central" class="halo" font-weight="${it.bold === false ? 400 : 700}" fill="${isSel ? '#c8102e' : '#1b1d21'}">${esc(it.text)}</text>`;
   }
   if (it.type === 'room') {
-    const fs = it.size || 0.45, a = fl && prefs.dims ? roomArea(fl, it) : null, col = isSel ? '#c8102e' : '#1b1d21';
+    const fs = (it.size || 0.45) * LABK, a = fl && prefs.dims ? roomArea(fl, it) : null, col = isSel ? '#c8102e' : '#1b1d21';
     const lines = [it.name ? [it.name, fs, 700] : null, [it.nr, fs * (it.name ? 0.72 : 1), it.name ? 600 : 700], a ? [a.toFixed(1).replace('.', ',') + ' m²', fs * 0.62, 400] : null].filter(Boolean);
     const lh = lines.map(l => l[1] * 1.2), tot = lh.reduce((s, v) => s + v, 0);
     let y = it.y - tot / 2;

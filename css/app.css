@@ -549,3 +549,20 @@ body[data-level=gross] .level-btn > span:not(.lv-bars) { display: none; }
 .fax-raw pre { white-space: pre-wrap; font-size: 11px; max-height: 220px; overflow: auto; background: #f5f6f8; border-radius: 8px; padding: 8px; margin: 4px 0 0; -webkit-user-select: text; user-select: text; }
 .menu-head-btns .btn svg { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; margin-right: 4px; }
 a.list-btn { color: var(--text); text-decoration: none; font-weight: 600; }
+
+/* ---------- Präsentation: aufgeräumt ---------- */
+.pres-floors, .pres-floors-n { display: none; }
+body[data-mode=present] #floorView { background: #fff; }
+body[data-mode=present] #floorSvg, body[data-mode=present] #floorTabs, body[data-mode=present] #floorCompass,
+body[data-mode=present] #floorView .pres-cap { display: none !important; }
+body[data-mode=present] .pres-floors { display: grid; position: absolute; inset: 0; padding: 8px; gap: 8px;
+  grid-template-columns: repeat(min(var(--n, 1), 3), minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); }
+body[data-mode=present] .pres-floors-n { display: block; position: absolute; right: 6px; top: 4px; z-index: 5; pointer-events: none; }
+.pf { margin: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid #e3e7ee; border-radius: 8px; overflow: hidden; }
+.pf svg { flex: 1; min-height: 0; width: 100%; display: block; }
+.pf figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; background: #f3f5f8; font-size: 13px; color: var(--muted); }
+.pf figcaption b { color: var(--text); }
+.pf-empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--muted); }
+/* Karte: Maßstab und Bedienelemente weg, Quellenangabe klein */
+body[data-mode=present] .leaflet-control-scale, body[data-mode=present] .leaflet-control-zoom { display: none !important; }
+body[data-mode=present] .leaflet-control-attribution { font-size: 8px; opacity: .6; }
