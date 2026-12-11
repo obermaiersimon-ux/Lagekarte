@@ -23,6 +23,9 @@ export const STATUS = {
   vorort: { name: 'an Einsatzstelle', c: '#5b21b6' },
   erledigt: { name: 'erledigt', c: '#34c759' },
 };
+// Fahrzeugstatus wie die Funkstatus (FMS) – vom Fahrzeug per Tipp gesetzt, an der AFS sichtbar
+export const FMS = { 1: { name: 'Einsatzbereit Funk', c: '#2e9e4f' }, 2: { name: 'Auf Wache', c: '#0f766e' }, 3: { name: 'Einsatz übernommen', c: '#f08c00' }, 4: { name: 'Einsatzstelle an', c: '#c8102e' } };
+const fmsTag = (n, sm = '') => FMS[n] ? `<span class="fms-tag ${sm}" style="--c:${FMS[n].c}"><b>${n}</b>${FMS[n].name}</span>` : '';
 // Priorität: 1 Sofort (rot), 2 Dringend (orange), 3 Normal (grün); alt: 'dringend' = 2
 export const PRIO = { 1: { name: 'Sofort', c: '#c8102e' }, 2: { name: 'Dringend', c: '#f08c00' }, 3: { name: 'Normal', c: '#2e9e4f' } };
 export const prioOf = j => j?.prio === 'dringend' ? 2 : PRIO[+j?.prio] ? +j.prio : 3;
@@ -121,8 +124,11 @@ async function pullAfs(full = false) {
     if (!A || A.room !== room) return;
     // Fahrzeugliste immer vollständig abgleichen (Abmeldungen erkennen)
     const vRows = full ? rows.filter(r => r.id.startsWith('v:')) : await getRows(XR(room), q => q.like('id', 'v:%'));
-    const seen = new Set();
-    for (const r of vRows) { seen.add(r.data.uid); A.veh.set(r.data.uid, { ...r.data, pos: A.veh.get(r.data.uid)?.pos || null }); }
+    const seen = new Set(), chg = [];
+    for (const r of vRows) { const old = A.veh.get(r.data.uid);
+      if (old && r.data.fms && old.fms !== r.data.fms) chg.push({ t: r.data.fmsT || Date.now(), text: `${r.data.label}: Status ${r.data.fms} – ${FMS[r.data.fms]?.name || ''}` });
+      seen.add(r.data.uid); A.veh.set(r.data.uid, { ...r.data, pos: old?.pos || null }); }
+    if (chg.length && hooks.isHost() && S.e?.afs) commit(e => { for (const c of chg) e.log.push({ id: uid(), ...c }); });
     for (const id of [...A.veh.keys()]) if (!seen.has(id)) A.veh.delete(id);
     for (const r of rows) A.lastU = Math.max(A.lastU, r.u);
     ingest(rows);
@@ -303,7 +309,7 @@ export function renderAfs() {
           ${j.report ? `<button class="btn small" data-rep="${j.id}">Bericht${j.report.photos?.length ? ` · ${j.report.photos.length} 📷` : ''}</button>` : ''}</div></div>`).join('') || '<div class="hint">Noch keine Einsatzstellen. Mit „+ Einsatzstelle“ anlegen (auch per Fax-Foto).</div>'}</div>
       <aside class="afs-veh"><h4 class="sub">Fahrzeuge (${vs.length})</h4>${vs.map(v => { const j = (e.jobs || []).find(x => x.veh === v.uid && ['zugewiesen', 'uebernommen', 'vorort'].includes(x.status));
         return `<div class="afs-v ${j ? 'busy' : 'free'}"><div><b>${esc(v.label)}</b><small>${esc([v.typ, v.gf ? 'GF ' + v.gf : ''].filter(Boolean).join(' · '))}</small>
-          <span class="av-stat sm" style="--c:${j ? STATUS[j.status].c : '#2e9e4f'}">${j ? `ESt ${nr3(j.nr)} · ${STATUS[j.status].name}` : 'frei'}</span><small>${v.pos ? '📍 ' + age(v.pos.t) : 'kein Standort'}</small></div><button class="btn small" data-kick="${esc(v.uid)}">Ausbuchen</button></div>`; }).join('') || '<div class="hint">Noch kein Fahrzeug angemeldet. Fahrzeuge treten mit dem Gast-Link (QR-Code unter „Einheit“) bei und melden sich als Fahrzeug mit Gruppenführer an.</div>'}</aside></div></div>`;
+          ${fmsTag(v.fms, 'sm')}<span class="av-stat sm" style="--c:${j ? STATUS[j.status].c : '#2e9e4f'}">${j ? `ESt ${nr3(j.nr)} · ${STATUS[j.status].name}` : 'frei'}</span><small>${v.pos ? '📍 ' + age(v.pos.t) : 'kein Standort'}</small></div><button class="btn small" data-kick="${esc(v.uid)}">Ausbuchen</button></div>`; }).join('') || '<div class="hint">Noch kein Fahrzeug angemeldet. Fahrzeuge treten mit dem Gast-Link (QR-Code unter „Einheit“) bei und melden sich als Fahrzeug mit Gruppenführer an.</div>'}</aside></div></div>`;
 }
 export function wireAfs(geocode) {
   const el = $('#afsView'); if (!el || el._wired) return; el._wired = true;
@@ -378,8 +384,8 @@ export function drawAfs(L, layer) {
   for (const v of vehicles()) {
     if (!v.pos) continue;
     const old = Date.now() - v.pos.t > 5 * 60e3;
-    const ic = L.divIcon({ className: 'afs-car' + (old ? ' old' : ''), html: `<span>🚒 ${esc(v.label.replace(/^(Florian|FL)\s+/i, ''))}</span>`, iconSize: [150, 22], iconAnchor: [10, 11] });
-    L.marker(v.pos.ll, { icon: ic, pane: 'hyd' }).bindPopup(`<b>${esc(v.label)}</b><br>${esc(v.typ || '')}${v.gf ? '<br>GF ' + esc(v.gf) : ''}<br>Standort ${fmtTime(v.pos.t)} (± ${Math.round(v.pos.acc)} m)`).addTo(layer);
+    const ic = L.divIcon({ className: 'afs-car' + (old ? ' old' : ''), html: `<span>${FMS[v.fms] ? `<i class="fms-n" style="--c:${FMS[v.fms].c}">${v.fms}</i>` : '🚒'} ${esc(v.label.replace(/^(Florian|FL)\s+/i, ''))}</span>`, iconSize: [150, 22], iconAnchor: [10, 11] });
+    L.marker(v.pos.ll, { icon: ic, pane: 'hyd' }).bindPopup(`<b>${esc(v.label)}</b><br>${esc(v.typ || '')}${FMS[v.fms] ? '<br>Status ' + v.fms + ' – ' + FMS[v.fms].name : ''}${v.gf ? '<br>GF ' + esc(v.gf) : ''}<br>Standort ${fmtTime(v.pos.t)} (± ${Math.round(v.pos.acc)} m)`).addTo(layer);
   }
 }
 
@@ -450,7 +456,7 @@ function renderVeh(msg = '') {
       ev.preventDefault();
       const gf = new FormData(ev.target).get('gf').trim();
       if (!gf) return toast('Bitte den Namen des Gruppenführers eintragen', 3500);
-      const reg = { uid: V.myUid, label: V.as?.label || 'Fahrzeug', typ: V.as?.typ || '', sym: V.as?.sym || '', gf, t: Date.now() };
+      const reg = { uid: V.myUid, label: V.as?.label || 'Fahrzeug', typ: V.as?.typ || '', sym: V.as?.sym || '', gf, t: Date.now(), fms: 1, fmsT: Date.now() };
       try { await putRows(XR(V.room), [{ id: 'v:' + V.myUid, data: reg }]); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message, 5000); }
       V.reg = reg; notify(`lk:${V.room}:in`, { type: 'v' }); startGps(); renderVeh(); toast('Bei der AFS angemeldet');
     };
@@ -459,11 +465,11 @@ function renderVeh(msg = '') {
   }
   const jobs = [...V.jobs.values()].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || prioOf(a) - prioOf(b) || b.t - a.t);
   const step = j => j.status || 'zugewiesen';
-  const NEXT = { zugewiesen: ['uebernommen', 'Auftrag übernehmen'], uebernommen: ['vorort', 'An Einsatzstelle eingetroffen'], vorort: ['erledigt', 'Erledigt – Kurzbericht schreiben'] };
   for (const m of V.maps) try { m.remove(); } catch {}
   V.maps = [];
-  const cur = jobs.find(j => !j.done);
-  el.innerHTML = head.replace('</header>', `${cur ? `<span class="av-stat" style="--c:${STATUS[step(cur)].c}">${STATUS[step(cur)].name}</span>` : '<span class="av-stat" style="--c:#2e9e4f">frei</span>'}</header>`) + `<div class="av-body">${jobs.map(j => { const st = step(j), p = prioOf(j), nx = NEXT[st];
+  const fms = V.reg.fms || 1;
+  el.innerHTML = head + `<div class="av-fms">${Object.keys(FMS).map(n => `<button type="button" class="${+n === fms ? 'on' : ''}" data-fms="${n}" style="--c:${FMS[n].c}"><b>${n}</b><span>${FMS[n].name}</span></button>`).join('')}</div>
+    <div class="av-body">${jobs.map(j => { const st = step(j), p = prioOf(j);
     return `<div class="av-job ${j.done ? 'done' : ''}" data-j="${esc(j.id)}" style="--c:${STATUS[st].c};--pc:${PRIO[p].c}">
       <div class="av-prio p${p}">${p === 1 ? '🚨 ' : ''}Priorität: ${PRIO[p].name}</div>
       <div class="av-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b></div>
@@ -471,13 +477,16 @@ function renderVeh(msg = '') {
       ${j.ll && !j.done ? `<div class="av-map" data-a="nav" data-ll="${j.ll.join(',')}"></div>` : ''}
       ${j.done ? `<div class="hint">📤 Kurzbericht im Postausgang – wird gesendet, sobald Netz da ist</div>` : `
       <div class="av-track">${['uebernommen', 'vorort', 'erledigt'].map(k => `<span class="${ORDER.indexOf(st) >= ORDER.indexOf(k) ? 'on' : ''}" style="--c:${STATUS[k].c}">${STATUS[k].name}</span>`).join('')}</div>
-      <div class="av-btns"><button class="btn big av-next" data-st="${nx[0]}" style="--c:${STATUS[nx[0]].c}">${nx[1]}</button><button class="btn big" data-a="nav">🧭 Navigation</button></div>`}</div>`; }).join('')
+      ${st === 'zugewiesen' ? '<div class="hint">Übernehmen mit <b>Status 3</b> oben, bei Ankunft <b>Status 4</b>.</div>' : st === 'uebernommen' ? '<div class="hint">Bei Ankunft an der Einsatzstelle <b>Status 4</b> drücken.</div>' : ''}
+      <div class="av-btns">${st === 'vorort' ? `<button class="btn big av-next" data-st="erledigt" style="--c:${STATUS.erledigt.c}">Erledigt – Kurzbericht schreiben</button>` : ''}<button class="btn big" data-a="nav">🧭 Navigation</button></div>`}</div>`; }).join('')
     || '<div class="av-wait"><b>Bereit – warte auf Auftrag</b><span>Neue Aufträge der AFS erscheinen hier automatisch.</span></div>'}
     <button class="btn av-out" data-a="out">Aus der Lage ausbuchen</button></div>`;
   for (const d of $$('.av-map', el)) { const m = miniMap(d, d.dataset.ll.split(',').map(Number)); if (m) V.maps.push(m); }
   el.onclick = async ev => {
     const a = ev.target.closest('[data-a]')?.dataset.a, jb = ev.target.closest('[data-j]'), j = jb && V.jobs.get(jb.dataset.j);
     if (a === 'out') return checkout();
+    const n = ev.target.closest('[data-fms]')?.dataset.fms;
+    if (n) return pressFms(+n);
     if (a === 'nav' && j) return navTo(j);
     const st = ev.target.closest('[data-st]')?.dataset.st;
     if (st && j) { if (st === 'erledigt') return reportForm(j); setStatus(j, st); }
@@ -490,7 +499,7 @@ function miniMap(el, ll) {
   m.attributionControl.setPrefix('');
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
   L.circleMarker(ll, { radius: 10, color: '#fff', weight: 3, fillColor: '#c8102e', fillOpacity: 1, interactive: false }).addTo(m);
-  setTimeout(() => m.invalidateSize(), 60);
+  setTimeout(() => { if (m._container?.isConnected) try { m.invalidateSize(); } catch {} }, 60);
   return m;
 }
 // Neuer Auftrag: aufpoppendes Fenster mit Signal, Kartenausschnitt und „Übernehmen“
@@ -502,6 +511,16 @@ function beep() {
     setTimeout(() => ac.close(), 1200);
   } catch {}
   try { navigator.vibrate?.([300, 150, 300]); } catch {}
+}
+// Quittungston der Statustasten: kurzer Doppelton, wenn die AFS den Status erhalten hat; tiefer Ton bei Fehler
+function ack(ok = true) {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    (ok ? [[1200, 0], [1600, 0.12]] : [[300, 0], [300, 0.25]]).forEach(([f, t0]) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0.25, ac.currentTime + t0); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + t0 + (ok ? 0.1 : 0.2)); o.start(ac.currentTime + t0); o.stop(ac.currentTime + t0 + 0.22); });
+    setTimeout(() => ac.close(), 1000);
+  } catch {}
+  try { navigator.vibrate?.(ok ? 60 : [200, 100, 200]); } catch {}
 }
 function popJob(j) {
   if (!j || !V) return;
@@ -525,8 +544,27 @@ function navTo(j) {
     <a class="list-btn" href="https://maps.apple.com/?daddr=${encodeURIComponent(dest)}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a>
     <a class="list-btn" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a></div>` });
 }
+// Offener Auftrag mit höchster Priorität (wie in der Liste oben)
+const curJob = () => [...V.jobs.values()].filter(j => !j.done).sort((a, b) => prioOf(a) - prioOf(b) || b.t - a.t)[0];
+async function pressFms(n) {
+  if (!V?.reg) return;
+  const j = curJob(), st = j && (j.status || 'zugewiesen');
+  if (n === 3 && j && st === 'zugewiesen') return setStatus(j, 'uebernommen');
+  if (n === 4 && j && (st === 'zugewiesen' || st === 'uebernommen')) return setStatus(j, 'vorort');
+  if ((n === 1 || n === 2) && j && !await confirmDlg(`Auftrag ESt ${nr3(j.nr)} ist noch offen (Kurzbericht fehlt). Trotzdem Status ${n} „${FMS[n].name}“ setzen?`, `Status ${n}`)) return;
+  setFms(n);
+}
+async function setFms(n) {
+  if (!V?.reg) return;
+  if (V.reg.fms === n) return ack();
+  V.reg = { ...V.reg, fms: n, fmsT: Date.now() }; renderVeh();
+  try { await putRows(XR(V.room), [{ id: 'v:' + V.myUid, data: V.reg }]); notify(`lk:${V.room}:in`, { type: 'v' }); ack(); }
+  catch { ack(false); toast('Status konnte nicht gesendet werden (kein Netz?) – bitte erneut drücken', 4000); }
+}
 async function setStatus(j, status) {
   j.status = status; if (status === 'vorort') j.vorortT = Date.now(); renderVeh();
+  if (status === 'uebernommen' && (V.reg?.fms || 1) !== 4) setFms(3);
+  if (status === 'vorort') setFms(4);
   await queue([{ id: 'st:' + j.id, data: { id: j.id, status, t: Date.now(), uid: V.myUid } }]);
 }
 async function checkout() {
@@ -566,6 +604,7 @@ function reportForm(j) {
     // Fotos zuerst, Bericht zuletzt (die AFS übernimmt erst den vollständigen Bericht)
     await queue([...photos.map((d, i) => ({ id: 'p:' + ids[i], data: { id: ids[i], job: j.id, data: d } })), { id: 'r:' + j.id, data: rep }], j.id);
     j.done = true; j.status = 'erledigt'; photos.length = 0; renderVeh();
+    if (!curJob()) setFms(1);   // kein weiterer Auftrag → wieder einsatzbereit
   } }] });
 }
 // Foto auf max. 1600 px (lange Seite) und ~200 KB verkleinern
