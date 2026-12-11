@@ -4,7 +4,7 @@
 // - Jedes Gerät kann gesperrt werden. Daten und Live-Kanäle sind serverseitig nur für freigegebene Geräte lesbar.
 // - Startet ein Tablet einen Einsatz und läuft noch keiner, werden alle anderen automatisch eingebucht.
 // - Das startende Tablet ist Host; die Rolle kann (unter Stammgeräten) übergeben oder übernommen werden.
-import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
+import { S, prefs, savePrefs, saveEinsatz, commit, onChange } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
 import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
@@ -183,6 +183,18 @@ function personDlg(res) {
     } }] });
   sh.onClose = () => { if (!done) res(null); };
 }
+// Stammgerät mit festem Fahrzeug: im Einsatz automatisch mit dem alarmierten Fahrzeug der Dispo verknüpfen
+let linkT = null;
+function linkMyVeh() {
+  const v = prefs.myVeh, e = S.e;
+  if (!v?.label || !e?.forces?.length || e.closed || U()?.role === 'guest') return;
+  if (e.forces.some(f => f.vehKey === v.key)) return;
+  const f0 = matchForce(e, v.label); if (!f0) return;
+  commit(e => { const f = e.forces.find(x => x.id === f0.id); if (!f || f.vehKey) return;
+    f.vehKey = v.key; f.name = v.label; if (v.text) f.typ = v.text;
+    e.log.push({ id: uid(), t: Date.now(), text: `${v.label}: Tablet eingebucht` }); });
+}
+onChange(() => { clearTimeout(linkT); linkT = setTimeout(linkMyVeh, 400); });
 // Gast-Fahrzeug einmalig in die Kräfteübersicht des Einsatzes eintragen (Status Anfahrt, noch nicht auf der Karte)
 function addGuestForce() {
   const g = prefs.guestAs;

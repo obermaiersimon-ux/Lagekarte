@@ -714,7 +714,7 @@ export function vehicleDlg(after, opt = {}) {
   const v = prefs.myVeh || { sym: 'fw-hlf', text: '', label: '' };
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
   const fz = SYMBOLS.filter(s => s.cat === 'fzg');
-  body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt nur für dieses Tablet. Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
+  body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt dauerhaft für dieses Tablet. Bei jedem Einsatz wird das Tablet automatisch dem passenden Fahrzeug aus dem Alarmfax zugeordnet (gleicher Ort und gleiche Nummer im Funkrufnamen). Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
     <div class="palette veh-pal">${fz.map(s => `<button type="button" class="pal-item ${s.id === v.sym ? 'on' : ''}" data-id="${s.id}">${symbolSVG(s.id)}<span>${esc(s.name)}</span></button>`).join('')}</div>
     <label>Text im Zeichen<input class="input" name="text" value="${esc(v.text || '')}" placeholder="z. B. HLF 20"></label>
     <label>Funkrufname<input class="input" name="label" value="${esc(v.label || '')}" placeholder="z. B. Florian Taufkirchen 40/1"></label>`;
