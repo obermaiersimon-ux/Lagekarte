@@ -66,9 +66,14 @@ function eff(o) {
 export function openMap() {
   if (!inited) init();
   const m = S.e.map;
+  // Gespeicherten Ausschnitt VOR invalidateSize merken: das löst bei geänderter Fenstergröße ein moveend aus,
+  // das sonst den Ausschnitt des vorigen Einsatzes in den neuen speichern würde
+  const c0 = m.center ? [...m.center] : null, z0 = m.zoom;
+  skipSave = true;
   map.invalidateSize();   // Karte war evtl. ausgeblendet – sonst landet der Mittelpunkt versetzt
-  skipSave = !m.center && !m.image && !m.objects.length;
-  if (m.center) { const c = m.center, z = m.zoom ?? 17; map.setView(c, z, { animate: false }); setTimeout(() => { map.invalidateSize(); if (S.e?.map === m) map.setView(c, z, { animate: false }); }, 60); }
+  m.center = c0; m.zoom = z0;
+  skipSave = !c0 && !m.image && !m.objects.length;
+  if (c0) { const c = c0, z = z0 ?? 17; map.setView(c, z, { animate: false }); setTimeout(() => { map.invalidateSize(); if (S.e?.map === m) map.setView(c, z, { animate: false }); }, 60); }
   else if (m.image) { map.invalidateSize(); map.fitBounds(m.image.bounds, { animate: false, padding: [10, 10] }); }
   else if (m.objects.length) {
     const b = L.latLngBounds(m.objects.flatMap(o => (o.ll ? [o.ll] : o.pts)));
@@ -103,7 +108,9 @@ function init() {
     sh.body.addEventListener('click', ev => { const id = ev.target.closest('[data-f]')?.dataset.f; if (!id) return; sh.close(); const f = up.find(x => x.id === id); placingSym = forceSym(f); placingForce = id; setTool('symbol'); });
   });
   map.on('moveend', () => {
-    if (!S.e || skipSave) return;   // Übersicht Deutschland nicht als Einsatzort speichern
+    if (!S.e || skipSave) return;
+    // nur speichern, solange die Karte sichtbar ist (sonst könnte der Ausschnitt eines anderen Einsatzes hineinrutschen)
+    if (!['map', 'present'].includes(document.body.dataset.mode) || document.body.dataset.screen !== 'editor') return;   // Übersicht Deutschland nicht als Einsatzort speichern
     const c = map.getCenter();
     S.e.map.center = [c.lat, c.lng]; S.e.map.zoom = map.getZoom();
     persist();
