@@ -10,7 +10,7 @@ import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
 import { initUnit, beforeNew, startForUnit, endForAll, isHost, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg, parseSetup } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
-import { parseAlarmFax, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
+import { parseAlarmFax, faxQuality, faxReadable, fieldOk, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
 import { $, $$, esc, fmtDateTime, sheet, confirmDlg, promptDlg, toast, shareOrDownload, safeName, uid } from './util.js';
 // Formulare werden nie abgeschickt (Enter in Feldern darf die Seite nicht neu laden)
 document.addEventListener('submit', e => e.preventDefault(), true);
@@ -82,6 +82,7 @@ $('#newBtn').addEventListener('click', async () => {
       });
       const use = (r, how, text = '') => {
         const raw = api.body.querySelector('.fax-raw'); raw.hidden = !text; raw.querySelector('pre').textContent = text;
+        if (r?._unreadable) { fax = null; st.textContent = how === 'foto' ? 'Fax nicht sicher lesbar – nichts übernommen. Bitte erneut fotografieren: Fax flach hinlegen, gerade von oben, formatfüllend, gut ausgeleuchtet, scharf (kurz antippen zum Fokussieren).' : 'Text nicht lesbar – nichts übernommen.'; return; }
         const n = r ? Object.values(r).filter(Boolean).length : 0;
         if (n < 2) { st.textContent = how === 'foto' ? 'Fax nicht lesbar – bitte gerade, formatfüllend und ohne Schatten fotografieren.' : 'Nichts erkannt – bitte prüfen.'; return; }
         fax = r;
@@ -221,6 +222,13 @@ function setMode(m) {
 // ---------------------------------------------------------------- Alarmfax beim Einsatzstart
 // beide Leser probieren (Leitstellen-Layout und Doku-Leser), den mit mehr Treffern nehmen
 function bestFax(text) {
+  // Offensichtlicher Lesefehler-Müll: lieber nichts eintragen als falsche Daten
+  if (!faxReadable(faxQuality(text))) return { _unreadable: true };
+  const r = bestFaxRaw(text);
+  for (const k of ['stichwort', 'schlagwort', 'strasse', 'ort', 'objekt', 'mitteiler', 'einsatzmittel', 'nr']) if (!fieldOk(r[k])) r[k] = '';
+  return r;
+}
+function bestFaxRaw(text) {
   const a = parseAlarmFax(text), b = window.parseFax ? window.parseFax(text) : {};
   const n = r => Object.values(r).filter(Boolean).length;
   // Feldweise: Leitstellen-Leser zuerst, Lücken aus dem Doku-Leser füllen (der kommt mit getrennten Spalten besser zurecht)
@@ -651,7 +659,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
 // auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
-export const APP_VERSION = '52';
+export const APP_VERSION = '53';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;

@@ -195,12 +195,12 @@ async function getWorker(progress) {
   return worker;
 }
 // Foto aufbereiten: verkleinern/vergrößern auf ~2200 px Breite, Graustufen, Kontrast
-async function prepare(file) {
+async function prepare(file, soft = false) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(async () => {
     const url = URL.createObjectURL(file);
     try { return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   });
-  const W0 = bmp.width, H0 = bmp.height, k = Math.min(3, 2200 / W0);
+  const W0 = bmp.width, H0 = bmp.height, k = Math.min(3, (soft ? 1500 : 2200) / W0);
   const cv = document.createElement('canvas'); cv.width = Math.round(W0 * k); cv.height = Math.round(H0 * k);
   const cx = cv.getContext('2d', { willReadFrequently: true });
   cx.imageSmoothingQuality = 'high'; cx.drawImage(bmp, 0, 0, cv.width, cv.height);
@@ -223,7 +223,7 @@ async function prepare(file) {
       const fx = Math.min(bw - 1.001, Math.max(0, (x + 0.5) * bw / W - 0.5)), x0 = fx | 0, tx = fx - x0, o = y0 * bw + x0;
       const bg = (P[o] * (1 - tx) + P[o + 1] * tx) * (1 - ty) + (P[o + bw] * (1 - tx) + P[o + bw + 1] * tx) * ty;
       const i = (y * W + x) * 4, l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = Math.max(0, Math.min(255, (l / bg * 255 - 70) * 1.5)); d[i] = d[i + 1] = d[i + 2] = v;
+      const v = soft ? Math.max(0, Math.min(255, (l / bg * 255 - 40) * 1.2)) : Math.max(0, Math.min(255, (l / bg * 255 - 70) * 1.5)); d[i] = d[i + 1] = d[i + 2] = v;
     }
   }
   cx.putImageData(id, 0, 0);
@@ -233,8 +233,12 @@ export async function readFaxImage(file, progress) {
   busy = true;
   try {
     const [w, cv] = await Promise.all([getWorker(progress), prepare(file)]);
-    const r = await w.recognize(cv);
-    return r.data.text;
+    const t1 = (await w.recognize(cv)).data.text, q1 = faxQuality(t1);
+    if (faxReadable(q1)) return t1;
+    // Zweiter Versuch mit weicherer, kleinerer Aufbereitung (hilft bei Rauschen, Unschärfe, Raster)
+    progress?.({ status: 'recognizing text', progress: 0.5 });
+    const t2 = (await w.recognize(await prepare(file, true))).data.text, q2 = faxQuality(t2);
+    return q2.labels > q1.labels || (q2.labels === q1.labels && q2.junk < q1.junk) ? t2 : t1;
   } finally { busy = false; }
 }
 // Erkennung im Hintergrund vorbereiten (lädt einmalig ~5 MB, danach offline verfügbar)
@@ -245,3 +249,22 @@ export async function preload() {
   try { const w = await getWorker(); if (w === worker && !busy) { worker = null; await w.terminate(); } } catch { worker = null; }
 }
 let busy = false;
+
+// ---------------------------------------------------------------- Plausibilität
+// Lesefehler-Müll erkennen („N AA BELLE AWUM X \ ag EN EU nn“): viele Kurzfragmente, kaum Feldbezeichnungen
+const TOK = s => String(s || '').split(/\s+/).filter(Boolean);
+const OK2 = /^(Nr\.?|am|an|im|in|zu|de|St\.?|VU|RD|NA|BMA|BMZ|THL|ABC|RTW|KTW|NEF|HLF|LF|TLF|DLK|ELW|MTW|RW|GW|KdoW|PKW|LKW|OG|EG|UG|DG|KG|ÜH|UH|WH)$/;
+const shortJunk = (t, i, a) => /^[\\|_~^`´]+$/.test(t) || (/^\p{L}{1,2}\.?$/u.test(t) && !OK2.test(t) && !(/^\p{Lu}$/u.test(t) && /^\d/.test(a[i + 1] || '')));
+export function junkShare(v) {
+  const toks = TOK(v).filter(t => !/^[-–—\/,.:;()#]+$/.test(t)); if (!toks.length) return 0;
+  return toks.filter(shortJunk).length / toks.length;
+}
+export function faxQuality(text) {
+  const lines = String(text || '').split(/\n/).map(l => l.trim()).filter(Boolean);
+  let labels = 0;
+  for (const l of lines) if (sectionOf(l) || splitLabel(l)) labels++;
+  return { labels, junk: junkShare(lines.join(' ')) };
+}
+export const faxReadable = q => q.labels >= 3 && q.junk < 0.35;
+// Einzelne Felder: unplausible Werte verwerfen statt Müll einzutragen
+export const fieldOk = v => !v || (junkShare(v) <= 0.25 && !/[\\|]/.test(v));
