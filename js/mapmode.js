@@ -1,4 +1,5 @@
 /* global L */
+import { drawAfs } from './afs.js';
 import { S, commit, snapshot, persist, emit, prefs, savePrefs } from './state.js';
 import { SYMBOLS, CATEGORIES, symbolSVG, symbolById } from './symbols.js';
 import { recordDlg } from './record.js';
@@ -49,7 +50,7 @@ const KIND_NAME = { arrow: 'Pfeil', line: 'Linie', barrier: 'Absperrung', area: 
 const WEIGHT = { arrow: 6, line: 5, barrier: 7, free: 4, area: 3 };
 const SYM_PX = { s: 34, m: 46, l: 64 };
 
-let map, objLayer, baseLayers = [], locLayer, planLayer, hydLayer, imgLayer = null;
+let map, objLayer, baseLayers = [], locLayer, planLayer, hydLayer, afsLayer, imgLayer = null;
 let inited = false, tool = 'select', placingSym = null, placingForce = null;
 let stroke = null;
 
@@ -105,6 +106,8 @@ function init() {
   planLayer = L.layerGroup().addTo(map);
   map.createPane('hyd').style.zIndex = 380;   // unter den eigenen Zeichen (markerPane 600)
   hydLayer = L.layerGroup().addTo(map);
+  afsLayer = L.layerGroup().addTo(map);
+  window.addEventListener('lk:afs', () => { if (inited) drawAfs(L, afsLayer); });
   map.on('moveend', hydSoon);
   window.addEventListener('lk:plans', () => { if (S.e) render(); });
   bindObjCard($('#planHint'));
@@ -344,6 +347,7 @@ export function render() {
   const order = { area: 0, free: 1, line: 1, barrier: 1, arrow: 2, text: 3, symbol: 4 };
   const objs = OBJ().slice().sort((a, b) => order[a.kind] - order[b.kind]);
   for (const o of objs) drawObj(eff(o));
+  drawAfs(L, afsLayer);
   planLayer.clearLayers();
   for (const p of plans()) if (p.ll) {
     L.marker(p.ll, { icon: L.divIcon({ className: 'fwp-icon', iconSize: [34, 24], iconAnchor: [17, 12], html: `<div class="fwp" title="${esc(p.name)}">FwP</div>` }), keyboard: false, zIndexOffset: -100 })
@@ -665,6 +669,17 @@ export async function locateEinsatz(q) {
   }
   return false;
 }
+// Adresse → Koordinaten (Nominatim, mit Rückfallstufen); null wenn nichts gefunden
+export async function geocode(q) {
+  if (!q || navigator.onLine === false) return null;
+  for (const v of [...new Set(searchVariants(q))]) {
+    try {
+      const x = (await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de&countrycodes=de&q=${encodeURIComponent(v)}`)).json())[0];
+      if (x) return [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)];
+    } catch { return null; }
+  }
+  return null;
+}
 function searchVariants(q) {
   const a = q.replace(/\s*\([^)]*\)/g, '').replace(/\s+[-–]\s+[^,]*$/, '').replace(/\s+/g, ' ').trim();
   const parts = a.split(/\s*,\s*/), street = parts[0] || '', place = parts.slice(1).join(', ');
@@ -711,10 +726,10 @@ function searchDlg() {
 // Jedes Tablet gehört zu einem Fahrzeug (Einstellung nur auf diesem Gerät). „Fahrzeug abstellen“
 // fixiert den aktuellen GPS-Standort einmalig – danach darf das Tablet das Fahrzeug verlassen.
 export function vehicleDlg(after, opt = {}) {
-  const v = prefs.myVeh || { sym: 'fw-hlf', text: '', label: '' };
+  const v = { sym: 'fw-hlf', text: '', label: '', ...(opt.value || prefs.myVeh || {}) };
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
   const fz = SYMBOLS.filter(s => s.cat === 'fzg');
-  body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt nur für dieses Tablet. Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
+  body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt dauerhaft für dieses Tablet. Bei jedem Einsatz wird das Tablet automatisch dem passenden Fahrzeug aus dem Alarmfax zugeordnet (gleicher Ort und gleiche Nummer im Funkrufnamen). Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
     <div class="palette veh-pal">${fz.map(s => `<button type="button" class="pal-item ${s.id === v.sym ? 'on' : ''}" data-id="${s.id}">${symbolSVG(s.id)}<span>${esc(s.name)}</span></button>`).join('')}</div>
     <label>Text im Zeichen<input class="input" name="text" value="${esc(v.text || '')}" placeholder="z. B. HLF 20"></label>
     <label>Funkrufname<input class="input" name="label" value="${esc(v.label || '')}" placeholder="z. B. Florian Taufkirchen 40/1"></label>`;
@@ -725,13 +740,15 @@ export function vehicleDlg(after, opt = {}) {
   });
   let saved = false;
   const sh = sheet({ title: opt.title || 'Mein Fahrzeug', body, wide: true, buttons: [
-    ...(prefs.myVeh && !opt.required ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
+    ...(prefs.myVeh && !opt.required && !opt.onSave ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
     { label: 'Abbrechen' },
     { label: opt.ok || 'Speichern', cls: 'primary', onClick: () => {
       const f = new FormData(body);
       if (opt.required && !f.get('label').trim()) { toast('Bitte den Funkrufnamen eintragen', 3500); return false; }
-      prefs.myVeh = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
-      savePrefs(); saved = true; after?.(true);
+      const nv = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
+      saved = true;
+      if (opt.onSave) return after?.(opt.onSave(nv));
+      prefs.myVeh = nv; savePrefs(); after?.(true);
     } },
   ] });
   if (opt.required) sh.onClose = () => { if (!saved) after?.(false); };

@@ -4,13 +4,14 @@
 // - Jedes Gerät kann gesperrt werden. Daten und Live-Kanäle sind serverseitig nur für freigegebene Geräte lesbar.
 // - Startet ein Tablet einen Einsatz und läuft noch keiner, werden alle anderen automatisch eingebucht.
 // - Das startende Tablet ist Host; die Rolle kann (unter Stammgeräten) übergeben oder übernommen werden.
-import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
+import { S, prefs, savePrefs, saveEinsatz, commit, onChange } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
 import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
-import { TYPES } from './kraefte.js';
+import { TYPES, matchForce } from './kraefte.js';
 import * as E2E from './e2e.js';
 import { showQR, scanQR } from './qr.js';
+import * as AFS from './afs.js';
 
 let sb = null, chU = null, active = null, activeU = 0, online = [], members = [], ustate = 'off';
 let app = { open: () => {}, home: () => {} }, following = null, poll = null;
@@ -21,6 +22,9 @@ const ROOM = () => U().id + ':unit';                 // Raum für den Einheitsst
 export const unitReady = () => !!(U()?.id && configured() && ustate === 'ok');
 const myUid = () => sb?._uid;
 export const isHost = () => !!active && !!myUid() && active.host === myUid();
+// Gemeinsamer Einsatz der Einheit, dieses Tablet ist nicht Host: Abschließen/Beenden nur beim Host
+export const pendingCount = () => isFixed() ? members.filter(m => m.status === 'pending').length : 0;
+export const notHost = () => !!active && S.e?.sync?.room === active.room && !isHost();
 const isFixed = () => U()?.role === 'fixed' && ustate === 'ok';
 function myName() {
   const v = prefs.myVeh;
@@ -70,6 +74,7 @@ async function connectUnit() {
   });
   ustate = 'ok';
   await fetchActive();
+  pullAs();
   if (isFixed()) loadMembers();
 }
 async function checkPending() {
@@ -92,10 +97,12 @@ async function refresh() {
   const { data } = await sb.from('lk_members').select('status').eq('unit', U().id).eq('uid', myUid());
   if (!data?.[0] || data[0].status !== 'ok') { lostAccess(); return connectUnit(); }
   await fetchActive();
+  pullAs();
   if (isFixed()) loadMembers();
 }
 function guestDone() {
   const n = U()?.name || 'Einheit';
+  if (AFS.vehicleActive()) AFS.stopVehicle();
   if (S.e?.sync?.unit === U()?.id) app.home();
   leave(true);
   toast(`Gastzugang bei „${n}“ beendet – die Verbindung wurde getrennt`, 6000);
@@ -109,7 +116,7 @@ export function track() {
 }
 async function loadMembers() {
   const { data } = await sb.from('lk_members').select('uid,name,role,status,updated').eq('unit', U().id);
-  if (data) { members = data; render(); }
+  if (data) { members = data; render(); window.dispatchEvent(new Event('lk:afs')); }
 }
 async function fetchActive() {
   if (!sb || ustate !== 'ok') return;
@@ -121,13 +128,15 @@ async function fetchActive() {
 function onMsg(p) {
   if (p?.type === 'active') E2E.open(p.data).then(d => setActive(d, p.u), () => {});
   if (p?.type === 'members') refresh();
+  if (p?.type === 'as' && p.uid === myUid()) pullAs();
 }
 function setActive(a, u) {
   if (u < activeU) return;
   const prev = active;
   active = a; activeU = u;
   prefs.unitActive = { a, u }; savePrefs();
-  render(); track();
+  render(); track(); window.dispatchEvent(new Event('lk:unit'));
+  if (!a && AFS.vehicleActive()) { AFS.stopVehicle(`Die AFS-Lage „${prev?.title || ''}“ wurde beendet`); return; }
   if (!a && prev?.room && S.e?.sync?.room === prev.room) {
     toast(`Einsatz „${prev.title}“ wurde vom Host beendet`, 5000);
     app.home();
@@ -140,57 +149,145 @@ function setActive(a, u) {
 }
 // Automatisch nur bei einem neu gestarteten Einsatz oder beim App-Start – wer bewusst zur
 // Startseite zurückgeht, wird nicht ständig wieder hineingezogen (Knopf auf der Startseite).
-async function follow(force = false) {
+async function follow(force = false, forceFull = false) {
   if (ustate !== 'ok' || !active?.room || S.e?.sync?.room === active.room || following === active.room) return;
   if (!force && prefs.unitFollowed === active.room) return;
+  // AFS-Lage: Fahrzeuge bekommen nur ihre Aufträge (Fahrzeug-Ansicht), nicht den ganzen Einsatz
+  if (active.afs && prefs.guestAs?.kind === 'veh' && !forceFull) {
+    prefs.unitFollowed = active.room; savePrefs();
+    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home(),
+      onWork: U()?.role === 'fixed' ? () => follow(true, true) : null });
+  }
   following = active.room;
   prefs.unitFollowed = active.room; savePrefs();
   toast(`Eingebucht in Einsatz „${active.title}“`, 4000);
-  try { await syncJoin(active.room, U().id, id => { app.open(id); addGuestForce(); }); } finally { following = null; }
+  try { await syncJoin(active.room, U().id, id => { app.open(id); addAsForce(); }); } finally { following = null; }
 }
-// Gast meldet sich als Fahrzeug (Zeichen, Typ, Funkrufname) oder als Person/Führungskraft (Funktion, Name/Funkrufname)
+// Anmeldung eines Tablets: als Fahrzeug, als Person/Führungskraft oder nur mitarbeiten (ohne Eintrag in den Kräften)
+// prefs.guestAs = { kind: 'veh'|'person'|'work', typ, label, key, sym } – bei Stammgeräten dauerhaft, bei Gästen bis Einsatzende
 const ROLES = ['KBR', 'KBI', 'KBM', 'Kommandant (KDT)', 'stv. Kommandant', 'Einsatzleiter', 'Verbandsführer', 'Zugführer', 'Gruppenführer', 'Fachberater', 'Örtl. Einsatzleiter (ÖEL)', 'Pressesprecher', 'Sonstige'];
-function guestAsDlg() {
+const WORK = ['Lagekartenführer', 'Melder', 'Führungsassistent', 'Führungsgehilfe', 'Dokumentation', 'Sachgebiet (S1–S6)', 'Sonstige'];
+const AS_KIND = { veh: 'Fahrzeug', person: 'Person', work: 'Nur mitarbeiten' };
+export const asText = g => g ? `${AS_KIND[g.kind] || ''}: ${[g.label, g.typ].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ')}` : 'nicht eingetragen';
+// opt.guest: Pflicht (Abbrechen = kein Beitritt); opt.cur: bisherige Anmeldung; opt.assign: für ein anderes Tablet (nichts lokal speichern); opt.who: Name des Tablets
+function asDlg(opt = {}) {
   return new Promise(res => {
     let done = false;
-    const sh = sheet({ title: 'Als Einheit eintragen', body: `<div class="hint"><b>Gast-Tablet:</b> Bitte zuerst eintragen, wer sich anmeldet. Damit wirst du in der Kräfteübersicht des Einsatzes geführt und kannst freigegeben werden.</div>
+    const cur = opt.cur || {};
+    const sh = sheet({ title: opt.assign ? `${opt.who || 'Tablet'} zuordnen` : 'Als Einheit eintragen', body: `<div class="hint">${opt.assign ? 'Das Tablet übernimmt die Zuordnung, sobald es online ist, auch dauerhaft für künftige Einsätze.'
+        : opt.guest ? '<b>Gast-Tablet:</b> Bitte zuerst eintragen, wer sich anmeldet. Damit wirst du in der Kräfteübersicht des Einsatzes geführt und kannst freigegeben werden.'
+        : 'Wofür wird dieses Tablet genutzt? Die Angabe gilt dauerhaft und lässt sich unter <b>Einheit</b> ändern.'}</div>
       <div class="list"><button class="list-btn" data-k="veh">🚒 Als Fahrzeug (Fahrzeugtyp und Funkrufname)</button>
-      <button class="list-btn" data-k="person">👤 Als Person / Führungskraft (z. B. KBM, Kommandant)</button></div>` });
+      <button class="list-btn" data-k="person">👤 Als Person / Führungskraft (z. B. KBM, Kommandant)</button>
+      <button class="list-btn" data-k="work">🗂️ Nur mitarbeiten (z. B. Lagekartenführer, Melder) – kein Eintrag in den Kräften</button></div>` });
     sh.onClose = () => { if (!done) res(null); };
     sh.body.addEventListener('click', ev => {
       const k = ev.target.closest('[data-k]')?.dataset.k; if (!k) return;
       done = true; sh.close();
-      if (k === 'veh') app.vehicle?.(ok => {
-        const v = prefs.myVeh;
-        res(ok && v?.label ? { kind: 'veh', typ: v.text || '', label: v.label, key: v.key, sym: v.sym } : null);
-      }, { required: true, title: 'Als Fahrzeug eintragen', ok: 'Weiter', hint: 'Fahrzeug und Funkrufnamen eintragen.' });
-      else personDlg(res);
+      const key = cur.key || Math.random().toString(36).slice(2, 10);
+      if (k === 'veh') {
+        const value = opt.assign ? (cur.kind === 'veh' ? { sym: cur.sym, text: cur.typ, label: cur.label, key } : { key }) : null;
+        app.vehicle?.(v => {
+          if (!v) return res(null);
+          if (v === true) v = prefs.myVeh;
+          res(v?.label ? { kind: 'veh', typ: v.text || '', label: v.label, key: v.key || key, sym: v.sym } : null);
+        }, { required: true, title: opt.assign ? `${opt.who || 'Tablet'}: Fahrzeug` : 'Als Fahrzeug eintragen', ok: 'Weiter', hint: 'Fahrzeug und Funkrufnamen mit Ort eintragen (z. B. Florian Taufkirchen 40/1).',
+          ...(opt.assign ? { value, onSave: o => o } : {}) });
+      } else formDlg(k, cur.kind === k ? cur : {}, key, res);
     });
   });
 }
-function personDlg(res) {
-  const p = prefs.guestAs?.kind === 'person' ? prefs.guestAs : {};
+function formDlg(kind, p, key, res) {
+  const list = kind === 'person' ? ROLES : WORK;
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
-  body.innerHTML = `<label>Funktion<select class="input" name="typ">${ROLES.map(r => `<option ${r === p.typ ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
-    <label>Name bzw. Funkrufname<input class="input" name="label" value="${esc(p.label || '')}" placeholder="z. B. Kater Erding 1/1 oder KBM Müller"></label>`;
+  body.innerHTML = `<label>Funktion<select class="input" name="typ">${list.map(r => `<option ${r === p.typ ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
+    <label>Name bzw. Funkrufname${kind === 'work' ? ' (freiwillig)' : ''}<input class="input" name="label" value="${esc(p.label && p.label !== p.typ ? p.label : '')}" placeholder="${kind === 'person' ? 'z. B. Kater Erding 1/1 oder KBM Müller' : 'z. B. Max Mustermann'}"></label>`;
   let done = false;
-  const sh = sheet({ title: 'Als Person eintragen', body, buttons: [
+  const sh = sheet({ title: kind === 'person' ? 'Als Person eintragen' : 'Nur mitarbeiten', body, buttons: [
     { label: 'Abbrechen' },
     { label: 'Weiter', cls: 'primary', onClick: () => {
-      const f = new FormData(body), label = f.get('label').trim();
-      if (!label) { toast('Bitte Name oder Funkrufnamen eintragen', 3500); return false; }
-      done = true; res({ kind: 'person', typ: f.get('typ'), label, key: p.key || Math.random().toString(36).slice(2, 10) });
+      const f = new FormData(body), label = f.get('label').trim(), typ = f.get('typ');
+      if (!label && kind === 'person') { toast('Bitte Name oder Funkrufnamen eintragen', 3500); return false; }
+      done = true; res({ kind, typ, label: label || typ, key });
     } }] });
   sh.onClose = () => { if (!done) res(null); };
 }
-// Gast-Fahrzeug einmalig in die Kräfteübersicht des Einsatzes eintragen (Status Anfahrt, noch nicht auf der Karte)
-function addGuestForce() {
-  const g = prefs.guestAs;
-  if (U()?.role !== 'guest' || !g?.label || !S.e) return;
-  if ((S.e.forces || []).some(f => f.guestKey === g.key)) return;
+// Anmeldung auf diesem Tablet übernehmen (Gerätename, Fahrzeug)
+function applyAs(as, u = Date.now()) {
+  prefs.guestAs = as; prefs.asU = u;
+  prefs.devName = [as.label, as.typ].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ');
+  if (as.kind === 'veh') prefs.myVeh = { key: prefs.myVeh?.key || as.key, sym: as.sym || prefs.myVeh?.sym || 'fw-hlf', text: as.typ || '', label: as.label };
+  else delete prefs.myVeh;
+  savePrefs();
+}
+async function announceName() {
+  if (sb && U()?.id && ustate === 'ok') await sb.rpc('lk_join', { p_unit: U().id, p_key: U().key, p_dev: myName() }).then(() => {}, () => {});
+  track(); notifyMembers();
+}
+// „Mein Fahrzeug“ aus den Einstellungen: Anmeldung als Fahrzeug übernehmen
+export function vehAsSaved() {
+  const v = prefs.myVeh; if (!v?.label) return;
+  applyAs({ kind: 'veh', typ: v.text || '', label: v.label, key: v.key, sym: v.sym }); announceName();
+}
+async function changeAs() {
+  const as = await asDlg({ cur: prefs.guestAs }); if (!as) return;
+  applyAs(as); await announceName(); toast(`Dieses Tablet: ${asText(as)}`, 3500);
+  if (S.e) { delete (prefs.asIn ||= {})[S.e.id]; savePrefs(); addAsForce(); }
+}
+// Zentrale Zuordnung (z. B. vom Host-iPad): verschlüsselt im Einheits-Raum, das Tablet übernimmt sie selbst
+async function assignAs(m) {
+  const cur = m.uid === myUid() ? prefs.guestAs : await fetchAs(m.uid);
+  const as = await asDlg({ assign: true, cur, who: m.name }); if (!as) return;
+  if (m.uid === myUid()) { applyAs(as); await announceName(); return toast(`Dieses Tablet: ${asText(as)}`); }
+  let enc; try { enc = await E2E.seal(as); } catch (err) { return toast(err.message, 6000); }
+  const { error } = await sb.from('lk_items').upsert([{ unit: U().id, room: ROOM(), id: 'as:' + m.uid, kind: 'unit', data: enc, u: Date.now(), deleted: false }]);
+  if (error) return toast(sbError(error), 5000);
+  chU?.send({ type: 'broadcast', event: 'unit', payload: { type: 'as', uid: m.uid } }).catch(() => {});
+  toast(`${m.name}: ${asText(as)} – wird übernommen, sobald das Tablet online ist`, 4500);
+}
+async function fetchAs(id) {
+  const { data } = await sb.from('lk_items').select('data,u,deleted').eq('room', ROOM()).eq('id', 'as:' + id);
+  const r = data?.[0]; if (!r || r.deleted) return null;
+  try { return { ...(await E2E.open(r.data)), _u: r.u }; } catch { return null; }
+}
+async function pullAs() {
+  if (!sb || ustate !== 'ok') return;
+  const as = await fetchAs(myUid());
+  if (!as || as._u <= (prefs.asU || 0)) return;
+  const { _u, ...a } = as;
+  applyAs(a, _u); await announceName();
+  toast(`Dieses Tablet wurde zugeordnet: ${asText(a)}`, 5000);
+  if (S.e) addAsForce();
+}
+// Stammgerät mit festem Fahrzeug: im Einsatz automatisch mit dem alarmierten Fahrzeug der Dispo verknüpfen
+let linkT = null;
+function linkMyVeh() {
+  const v = prefs.myVeh, e = S.e;
+  if (!v?.label || !e?.forces?.length || e.closed || U()?.role === 'guest') return;
+  if (e.forces.some(f => f.vehKey === v.key)) return;
+  const f0 = matchForce(e, v.label); if (!f0) return;
+  commit(e => { const f = e.forces.find(x => x.id === f0.id); if (!f || f.vehKey) return;
+    f.vehKey = v.key; f.name = v.label; if (v.text) f.typ = v.text;
+    e.log.push({ id: uid(), t: Date.now(), text: `${v.label}: Tablet eingebucht` }); });
+}
+onChange(() => { clearTimeout(linkT); linkT = setTimeout(() => { linkMyVeh(); addAsForce(); }, 400); });
+// Einmal je Einsatz in die Kräfteübersicht: Gast-Fahrzeug, Personen (Gast oder Stammgerät). „Nur mitarbeiten“ nie.
+function addAsForce() {
+  const g = prefs.guestAs, e = S.e, guest = U()?.role === 'guest';
+  if (!g?.label || !e || e.closed || !e.sync?.room || g.kind === 'work') return;
+  if (g.kind === 'veh' && !guest) return;            // Stammgerät-Fahrzeug: nur Verknüpfung mit der Dispo (linkMyVeh)
+  if ((prefs.asIn ||= {})[e.id] || (e.forces || []).some(f => f.guestKey === g.key)) return;
+  prefs.asIn[e.id] = Date.now();
+  const ids = Object.keys(prefs.asIn); if (ids.length > 30) delete prefs.asIn[ids.sort((a, b) => prefs.asIn[a] - prefs.asIn[b])[0]];
+  savePrefs();
   const d = g.kind === 'person' ? [1, 0, 0, 0] : TYPES[g.typ] || [0, 1, 2, 0];
+  const txt = `${guest ? 'Gast eingebucht' : 'Eingebucht'}: ${g.label}${g.typ && g.typ !== g.label ? ' (' + g.typ + ')' : ''}`;
+  const f0 = g.kind === 'veh' && matchForce(e, g.label);
+  if (f0) return commit(e => { const f = e.forces.find(x => x.id === f0.id); if (!f) return;
+    Object.assign(f, { guestKey: g.key, name: g.label, ...(g.typ ? { typ: g.typ } : {}) });
+    e.log.push({ id: uid(), t: Date.now(), text: txt + ' – alarmierte Einheit übernommen' }); });
   commit(e => { e.forces ||= []; e.forces.push({ id: uid(), t: Date.now(), typ: g.typ || '', name: g.label, org: 'fw', staerke: d.slice(0, 3), pa: d[3], status: 'anfahrt', sec: null, funk: '', auftrag: '', guestKey: g.key, ...(g.kind === 'person' ? { person: true, sym: 'fw-fk' } : {}) });
-    e.log.push({ id: uid(), t: Date.now(), text: `Gast eingebucht: ${g.label}${g.typ ? ' (' + g.typ + ')' : ''}` }); });
+    e.log.push({ id: uid(), t: Date.now(), text: txt }); });
 }
 async function writeActive(a) {
   const u = Date.now();
@@ -226,7 +323,7 @@ export async function startForUnit(e) {
   prefs.unitFollowed = e.sync.room; savePrefs();
   localStorage.removeItem('lk:sync:' + e.id);
   await syncConnect(e);
-  const ok = await writeActive({ room: e.sync.room, title: e.title, ort: e.ort || '', started: Date.now(), host: myUid(), hostName: myName() });
+  const ok = await writeActive({ room: e.sync.room, title: e.title, ort: e.ort || '', started: Date.now(), host: myUid(), hostName: myName(), ...(e.afs ? { afs: true } : {}) });
   if (ok) toast('Einsatz für die Einheit gestartet – alle Tablets werden eingebucht', 4000);
   setTimeout(fetchActive, 2500);   // zwei Tablets gleichzeitig? Die zuletzt geschriebene Zeile gilt für alle.
 }
@@ -236,6 +333,7 @@ export async function endForAll() {
   const t = active.title, room = active.room;
   if (S.e?.sync?.room === active.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `Einsatz beendet (${myName()})` }));
   await new Promise(r => setTimeout(r, 800));   // Eintrag noch übertragen
+  await AFS.beforeEnd(room);   // AFS: Fotos sichern, Austauschraum löschen
   if (await writeActive(null)) {
     if (isFixed()) await sb.rpc('lk_end_guests', { p_unit: U().id });
     // Serverkopie des Einsatzes löschen: alle Tablets haben ihre eigene Kopie, auf dem Server bleibt nichts liegen
@@ -277,10 +375,10 @@ export async function joinUnit(input) {
   if (!m || !k || !ek) return toast('Bitte den vollständigen, aktuellen Einladungslink einfügen', 4000);
   // Gäste tragen sich zuerst als Einheit ein (Fahrzeug + Funkrufname) – so sehen Freigabe und Kräfteübersicht, wer kommt
   const guest = /[#&]g=1/.test(s);
-  if (guest) {
-    const as = await guestAsDlg();
-    if (!as) return toast('Beitritt abgebrochen', 3000);
-    prefs.guestAs = as; prefs.devName = [as.label, as.typ].filter(Boolean).join(' · '); savePrefs();
+  if (guest || !prefs.guestAs) {
+    const as = await asDlg({ guest, cur: guest ? null : prefs.guestAs });
+    if (as) applyAs(as);
+    else if (guest) return toast('Beitritt abgebrochen', 3000);
   }
   if (sbm) { try { const [url, key] = atob(decodeURIComponent(sbm[1])).split('|'); if (url && key) prefs.sb = { url, key }; } catch {} }
   prefs.unit = { id: decodeURIComponent(m[1]), key: k[1], ek: ek[1], name: n ? decodeURIComponent(n[1]) : 'Einheit', role: null };
@@ -359,11 +457,11 @@ export async function unitDlg() {
       <span class="role-chip ${m.role}">${m.role === 'fixed' ? 'Stammgerät' : 'Gast'}</span>
       <span class="dev-act">${m.status === 'pending' ? '<small class="warn">wartet auf Freigabe</small>' : m.status === 'blocked' ? '<small>gesperrt</small>' : `<small>${onl.has(m.uid) ? (inE.has(m.uid) ? 'im Einsatz' : 'online') : 'offline'}</small>`}
       ${fixed && m.uid !== myUid() ? (m.status === 'pending' ? '<button class="btn small primary" data-m="ok">Freigeben</button><button class="btn small" data-m="blocked">Ablehnen</button>'
-        : m.status === 'ok' ? '<button class="btn small" data-m="blocked">Sperren</button>' : '<button class="btn small" data-m="ok">Entsperren</button>') + '<button class="btn small danger" data-m="remove">Entfernen</button>' : ''}</span></div>`;
+        : m.status === 'ok' ? '<button class="btn small" data-m="blocked">Sperren</button>' : '<button class="btn small" data-m="ok">Entsperren</button>') + '<button class="btn small danger" data-m="remove">Entfernen</button>' : ''}${fixed && m.status === 'ok' ? '<button class="btn small" data-m="as">Zuordnen</button>' : ''}</span></div>`;
   const hostCands = list.filter(m => m.role === 'fixed' && m.status === 'ok' && m.uid !== myUid() && onl.has(m.uid));
   const body = `<div class="hint">Einheit <b>${esc(U().name)}</b> · ${st} · dieses Tablet: ${U().role === 'fixed' ? 'Stammgerät' : 'Gast'}</div>
     ${active ? `<div class="unit-active"><b>${esc(active.title)}</b><span>seit ${hhmm(active.started)} · Host: ${esc(active.hostName)}${host ? ' (dieses Tablet)' : ''}</span></div>` : '<div class="hint">Kein Einsatz offen. Der nächste „Neuer Einsatz“ wird für alle Tablets gestartet.</div>'}
-    <h4 class="sub">${fixed ? 'Tablets der Einheit' : 'Tablets online'}</h4>${list.map(row).join('') || '<div class="hint">Keine Tablets.</div>'}
+    <h4 class="sub">${fixed ? 'Tablets der Einheit' : 'Tablets online'}</h4>${fixed && list.filter(m => m.status === 'pending').length > 1 ? `<button class="btn primary" data-a="okall">Alle ${list.filter(m => m.status === 'pending').length} wartenden Geräte freigeben</button>` : ''}${list.map(row).join('') || '<div class="hint">Keine Tablets.</div>'}
     ${active && host && hostCands.length ? `<h4 class="sub">Host übergeben an</h4><div class="row wrap">${hostCands.map(d => `<button class="btn" data-host="${esc(d.uid)}">${esc(d.name)}</button>`).join('')}</div>` : ''}
     <div class="list">
       ${active && S.e?.sync?.room !== active.room ? '<button class="list-btn" data-a="open">Zum laufenden Einsatz</button>' : ''}
@@ -371,6 +469,7 @@ export async function unitDlg() {
       ${active && host ? '<button class="list-btn danger" data-a="end">Einsatz für alle beenden</button>' : ''}
       ${fixed ? '<button class="list-btn" data-a="inv-fixed">Stammgerät hinzufügen (Link teilen – ohne Freigabe)</button>' : ''}
       ${fixed && active ? '<button class="list-btn" data-a="inv-guest">Gast-Tablet für diesen Einsatz einladen (Freigabe nötig)</button>' : ''}
+      <button class="list-btn" data-a="as">Anmeldung dieses Tablets: ${esc(asText(prefs.guestAs))}</button>
       <button class="list-btn" data-a="name">Name dieses Tablets: ${esc(myName())}</button>
       ${fixed ? '<button class="list-btn" data-a="renew">Einladungslinks erneuern (alte Links ungültig)</button>' : ''}
       <button class="list-btn danger" data-a="leave">Einheit auf diesem Tablet verlassen</button>
@@ -380,6 +479,7 @@ export async function unitDlg() {
     const mb = ev.target.closest('[data-m]');
     if (mb) {
       const m = list.find(x => x.uid === mb.closest('[data-uid]').dataset.uid); if (!m) return;
+      if (mb.dataset.m === 'as') { sh.close(); await assignAs(m); return; }
       if (mb.dataset.m === 'remove') {
         if (!await confirmDlg(`${m.name} aus der Einheit entfernen? ${m.role === 'fixed' ? 'Mit einem gültigen Stammgerät-Link kann es wieder beitreten – soll das verhindert werden, vorher „Sperren“ oder danach Links erneuern.' : 'Das Gast-Tablet wird getrennt.'}`, 'Entfernen', true)) return;
         const { error } = await sb.rpc('lk_remove_member', { p_unit: U().id, p_uid: m.uid });
@@ -404,10 +504,16 @@ export async function unitDlg() {
       return;
     }
     sh.close();
+    if (a === 'okall') {
+      for (const m of list.filter(x => x.status === 'pending')) await sb.rpc('lk_set_member', { p_unit: U().id, p_uid: m.uid, p_status: 'ok' });
+      if (S.e?.sync?.room && active?.room === S.e.sync.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `${list.filter(x => x.status === 'pending').length} Tablets freigegeben` }));
+      notifyMembers(); await loadMembers(); unitDlg(); return;
+    }
     if (a === 'open') follow(true);
     if (a === 'take') takeover();
     if (a === 'end') endForAll();
     if (a === 'name') nameDlg();
+    if (a === 'as') changeAs();
     if (a === 'renew' && await confirmDlg('Neue Einladungslinks erzeugen? Bisherige Links funktionieren dann nicht mehr. Bereits verbundene Tablets bleiben verbunden.', 'Erneuern')) {
       const { data, error } = await sb.rpc('lk_keys', { p_unit: U().id, p_renew: true });
       if (error) return toast(error.message, 4000);

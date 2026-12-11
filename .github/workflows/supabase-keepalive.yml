@@ -1,0 +1,47 @@
+# Hält das kostenlose Supabase-Projekt wach (Gratis-Projekte pausieren nach 1 Woche ohne Nutzung).
+# Einmal einrichten: Repository › Settings › Secrets and variables › Actions › „New repository secret“
+#   SUPABASE_URL  = https://xxxx.supabase.co
+#   SUPABASE_KEY  = publishable Key (sb_publishable_…) – NICHT den Secret Key
+# Läuft montags und donnerstags früh; manuell über Actions › „Supabase wach halten“ › „Run workflow“.
+# Einmal im Monat (1. des Monats) aktualisiert der Job zusätzlich .github/keepalive.txt – so gilt das Repo als aktiv
+# und GitHub schaltet den Zeitplan nicht nach 60 Tagen ohne Aktivität ab.
+name: Supabase wach halten
+on:
+  schedule:
+    - cron: '17 4 * * 1,4'
+    - cron: '37 4 1 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "::warning::SUPABASE_URL / SUPABASE_KEY fehlen (Settings › Secrets › Actions)"; exit 0; fi
+          case "$KEY" in sb_secret_*) echo "::error::Bitte den publishable Key verwenden, nicht den Secret Key"; exit 1;; esac
+          # Eine kleine Datenbankabfrage (ohne Anmeldung liefert sie keine Daten – sie zählt aber als Aktivität)
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$URL/rest/v1/lk_units?select=id&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          echo "Supabase antwortet mit HTTP $code"
+          if [ "$code" = "000" ] || [ "${code:0:1}" = "5" ]; then echo "::error::Supabase nicht erreichbar (HTTP $code) – evtl. schon pausiert: im Dashboard „Restore project“"; exit 1; fi
+  repo-aktiv:
+    if: github.event.schedule == '37 4 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repo aktiv halten
+        run: |
+          date -u +"Letzter automatischer Lebenszeichen-Commit: %Y-%m-%d %H:%M UTC" > .github/keepalive.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/keepalive.txt
+          git commit -m "Lebenszeichen (hält den Supabase-Ping aktiv)" || exit 0
+          git push

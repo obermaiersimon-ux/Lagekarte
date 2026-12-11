@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, preloadHyd, locateEinsatz, navDlg, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
+import { openMap, preloadHyd, locateEinsatz, geocode, navDlg, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } from './floormode.js';
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
@@ -7,7 +7,8 @@ import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
 import { capture, recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
-import { initUnit, beforeNew, startForUnit, endForAll, isHost, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
+import * as AFS from './afs.js';
+import { initUnit, beforeNew, startForUnit, endForAll, isHost, notHost, pendingCount, vehAsSaved, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg, parseSetup } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
 import { parseAlarmFax, faxQuality, faxReadable, fieldOk, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
@@ -19,8 +20,8 @@ document.addEventListener('submit', e => e.preventDefault(), true);
 function showHome() {
   document.body.dataset.screen = 'home';
   window.__lkUpdate?.();   // wartendes Update jetzt einspielen
-  syncDisconnect();
-  S.e = null; S.view = null;
+  syncDisconnect(); AFS.stopAfs();
+  S.e = null; S.view = null; document.body.classList.remove('afs');
   unitTrack(); unitRender();
   const list = listEinsaetze();
   $('#einsatzList').innerHTML = list.length ? list.map(e => `
@@ -69,6 +70,8 @@ $('#newBtn').addEventListener('click', async () => {
         <button type="button" class="btn small" data-a="fax">Daten übernehmen</button></details></div>
     <div class="lv-pick"><span class="lv-pick-t">Umfang</span><div class="seg-row">${Object.entries(LEVELS).map(([k, l]) => `<label class="seg-btn${k === newLevel() ? ' on' : ''}"><input type="radio" name="level" value="${k}" ${k === newLevel() ? 'checked' : ''}>${lvBars(k)} ${l.name}</label>`).join('')}</div>
       <div class="hint lv-sub">${LEVELS[newLevel()].sub}. Weitere Module kannst du jederzeit im Einsatz zuschalten.</div></div>
+    ${mode === 'new' ? `<div class="lv-pick"><span class="lv-pick-t">Einsatzart</span><div class="seg-row"><label class="seg-btn on"><input type="radio" name="art" value="einzel" checked>Einzeleinsatz</label><label class="seg-btn"><input type="radio" name="art" value="afs">AFS-Lage (viele Einsatzstellen)</label></div>
+      <div class="hint">AFS-Lage: Abschnittsführungsstelle verteilt Einsatzstellen an Fahrzeuge (Unwetter, Hochwasser). Fahrzeuge sehen nur ihre Aufträge.</div></div>` : ''}
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
@@ -76,6 +79,7 @@ $('#newBtn').addEventListener('click', async () => {
       const st = api.body.querySelector('.fax-st'), fm = api.body.querySelector('form');
       warmUpFax();
       fm.addEventListener('change', ev => {
+        if (ev.target.name === 'art') fm.querySelectorAll('[name=art]').forEach(i => i.closest('.seg-btn').classList.toggle('on', i.checked));
         if (ev.target.name !== 'level') return;
         fm.querySelectorAll('.lv-pick .seg-btn').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
         fm.querySelector('.lv-sub').textContent = LEVELS[ev.target.value].sub + '. Weitere Module kannst du jederzeit im Einsatz zuschalten.';
@@ -125,6 +129,7 @@ $('#newBtn').addEventListener('click', async () => {
         prefs.level = level; savePrefs();
         const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: fax?.stichwort || '', level });
         if (fax) applyFax(e, fax);
+        if (mode === 'new' && f.get('art') === 'afs') { e.afs = true; e.level = 'gross'; e.jobs = []; e.lastMode = 'afs'; saveEinsatz(e); }
         openEinsatz(e.id, true);
         if (mode === 'new') startForUnit(S.e);
       } },
@@ -185,8 +190,10 @@ function openEinsatz(id, fresh = false) {
   $('#eTitle').textContent = e.title;
   applyLevel();
   // Nur Doku: gleich in die Dokumentation, sonst Übersicht
-  setMode(lvOf(e) === 'doku' ? 'doku' : 'menu');
+  setMode(e.afs ? 'afs' : lvOf(e) === 'doku' ? 'doku' : 'menu');
   syncConnect(S.e);
+  document.body.classList.toggle('afs', !!e.afs);
+  if (e.afs) AFS.startAfs(e);
   startRecording();
   unitTrack(); unitRender();
   autoSearch = !!e.ort;   // ohne Kartenausschnitt: beim Öffnen der Karte Einsatzort anfahren
@@ -213,6 +220,7 @@ function setMode(m) {
   }
   else if (m === 'floor') openFloor();
   else if (m === 'forces') renderForces();
+  else if (m === 'afs') renderAfsView();
   else if (m === 'radio') renderRadio();
   else if (m === 'doku') openDoku();
   else if (m === 'weather') { renderWeather(); if (Date.now() - (S.e?.weather?.t || 0) > 10 * 60e3) refreshWeather(false); }
@@ -342,7 +350,7 @@ const LEVELS = {
   karte: { n: 2, name: 'Lagekarte', sub: 'Lagekarte mit Grundriss, Feuerwehrplänen, Einsatzverlauf und Doku' },
   gross: { n: 3, name: 'Große Lage', sub: 'Alles: zusätzlich Kräfte, Funkskizze, Wetter und Präsentation' },
 };
-const MODE_LV = { menu: 1, doku: 1, map: 2, floor: 2, forces: 3, radio: 3, weather: 3, present: 3 };
+const MODE_LV = { afs: 1, menu: 1, doku: 1, map: 2, floor: 2, forces: 3, radio: 3, weather: 3, present: 3 };
 function lvOf(e) { return LEVELS[e?.level] ? e.level : 'gross'; }
 function newLevel() { return LEVELS[prefs.level] ? prefs.level : 'karte'; }
 const allowed = m => (MODE_LV[m] || 1) <= LEVELS[lvOf(S.e)].n;
@@ -382,6 +390,7 @@ $('#levelBtn').addEventListener('click', levelDlg);
 let autoSearch = false, lastMapSub = 'map';
 const TI = d => `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const TILE_ICONS = {
+  afs: TI('<path d="M4 21V4h11l-1 4 1 4H6"/><circle cx="17" cy="17" r="3"/><path d="M17 14v-2M17 22v-2M14 17h-2M22 17h-2"/>'),
   map: TI('<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/>'),
   floor: TI('<rect x="3" y="4" width="18" height="16"/><path d="M3 12h9v8M12 4v4"/>'),
   forces: TI('<rect x="2" y="7" width="15" height="9" rx="1"/><path d="M17 10h3l2 3v3h-5"/><circle cx="6.5" cy="17.5" r="1.8"/><circle cx="17.5" cy="17.5" r="1.8"/>'),
@@ -402,6 +411,7 @@ function renderMenu() {
   const pool = poolCount(), last = e.log[e.log.length - 1];
   const start = e.created, dur = Math.max(0, Math.round((Date.now() - start) / 60000));
   const tiles = [
+    ...(e.afs ? [['afs', 'Einsatzstellen', (() => { const j = e.jobs || [], o = j.filter(x => x.status !== 'erledigt').length; return `${j.length} gesamt · ${o} offen · ${AFS.vehicles().length} Fahrzeuge`; })(), '#1b3360']] : []),
     ['map', 'Lagekarte', `${veh} Zeichen · Grundriss ${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? `, ${done}/${rooms.length} Räume durchsucht` : ''}`, '#c8102e'],
     ['forces', 'Kräfte', t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
     ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
@@ -416,7 +426,7 @@ function renderMenu() {
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
       <div class="menu-head-btns"><button class="btn" data-menu="nav">${ICON.nav} Navigation</button><button class="btn" data-menu="meta">Einsatzdaten</button>
-      ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>'}</div></div>
+      ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : (notHost() ? '' : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>')}</div></div>
     <div class="tiles">${tiles.filter(([m]) => allowed(m === 'plans' || m === 'log' ? 'map' : m)).map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     ${allowed('map') ? `<div class="tiles small">
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
@@ -499,7 +509,12 @@ onChange(() => {
   if (md === 'floor' || md === 'present') renderFloor();
   renderForces(); renderRadio(); renderWeather(); renderMenu();
   renderPresent();
+  if (md === 'afs') renderAfsView();
 });
+function renderAfsView() { AFS.renderAfs(); AFS.wireAfs(geocode); }
+window.addEventListener('lk:afs', () => { if (document.body.dataset.mode === 'afs') renderAfsView(); if (document.body.dataset.mode === 'menu') renderMenu(); });
+AFS.initAfs({ isHost: () => isHost(), pending: () => pendingCount(), approve: () => unitDlg(),
+  readFax: async (file, prog) => bestFax(await readFaxImage(file, m => { if (m.status === 'recognizing text') prog(`Fax wird gelesen… ${Math.round(m.progress * 100)} %`); })) });
 
 window.addEventListener('lk:mode', e => setMode(e.detail));
 $('#windBox').addEventListener('click', () => { if (document.body.dataset.mode === 'map' && allowed('weather')) setMode('weather'); });
@@ -529,20 +544,25 @@ $('#exportBtn').addEventListener('click', () => {
   });
 });
 $('#eTitle').addEventListener('click', editMeta);
-$('#menuBtn').addEventListener('click', () => {
+$('#menuBtn').addEventListener('click', () => settingsDlg(true));
+$('#homeMenuBtn')?.addEventListener('click', () => settingsDlg(false));
+window.addEventListener('lk:unit', () => renderMenu());
+// Einstellungen: im Einsatz mit allen Punkten, auf der Startseite nur die allgemeinen
+function settingsDlg(inE) {
+  const E1 = inE && S.e, endOk = E1 && !notHost();
   const sh = sheet({ title: 'Einstellungen', body: `
     <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
     <div class="list">
-      <button class="list-btn" data-a="level">Umfang des Einsatzes (Stufe: ${LEVELS[lvOf(S.e)].name})…</button>
+      ${E1 ? `<button class="list-btn" data-a="level">Umfang des Einsatzes (Stufe: ${LEVELS[lvOf(S.e)].name})…</button>` : ''}
       <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
-      <button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
-      <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
+      ${E1 ? `<button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
+      <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>` : ''}
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
-      <button class="list-btn" data-a="doku">Dokumentation: Fahrzeug, OneDrive, PIN, Messgerät…</button>
-      ${S.e && !S.e.closed ? '<button class="list-btn" data-a="close">Einsatz abschließen und exportieren…</button>' : ''}
-      ${S.e?.closed ? '<button class="list-btn" data-a="closed">Abgeschlossenen Einsatz exportieren…</button>' : ''}
-      <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
+      ${E1 ? `<button class="list-btn" data-a="doku">Dokumentation: Fahrzeug, OneDrive, PIN, Messgerät…</button>
+      ${endOk && !S.e.closed ? '<button class="list-btn" data-a="close">Einsatz abschließen und exportieren…</button>' : ''}
+      ${S.e.closed ? '<button class="list-btn" data-a="closed">Abgeschlossenen Einsatz exportieren…</button>' : ''}
+      <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>` : ''}
       <button class="list-btn" data-a="help">Kurzanleitung</button>
       <button class="list-btn" data-a="dsgvo">Datenschutz</button>
       <button class="list-btn" data-a="upd">App aktualisieren (Version ${APP_VERSION})</button>
@@ -556,7 +576,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'meta') editMeta();
     if (a === 'rec') recordDlg();
     if (a === 'unit') unitDlg();
-    if (a === 'veh') vehicleDlg();
+    if (a === 'veh') vehicleDlg(ok => ok && vehAsSaved());
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
     if (a === 'dsgvo') privacy();
@@ -565,7 +585,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'closed') closedDlg();
     if (a === 'upd') hardUpdate();
   });
-});
+}
 
 function editMeta() {
   const e = S.e;
@@ -594,6 +614,7 @@ function privacy() {
     <li><b>Hydranten</b> (Overpass-API/OpenStreetMap, ersatzweise overpass.private.coffee): IP-Adresse und Kartenausschnitt (ca. 2 × 2 km) bzw. Einsatzort auf ca. 200 m gerundet.</li>
     <li><b>Navigation</b>: Erst beim Antippen von Apple Karten bzw. Google Maps erhält der jeweilige Anbieter das Ziel.</li>
     <li><b>Wetter</b> (Bright Sky/DWD, Open-Meteo): Position auf ca. 1 km gerundet.</li>
+    <li><b>AFS-Lage</b>: Fahrzeuggeräte senden ihren Standort (Ende-zu-Ende-verschlüsselt, nur an die AFS, bei Bewegung über 50 m bzw. spätestens jede Minute), solange sie angemeldet sind – erkennbar am 📍-Symbol. Die Ortung endet beim Ausbuchen oder Lageende. Auf den Fahrzeuggeräten wird nichts dauerhaft gespeichert; Kurzberichte und Fotos liegen danach nur bei der AFS.</li>
     <li>Namen, Telefonnummern, Meldungen, Kräfte und Pläne werden an keinen dieser Dienste übertragen. Die App lässt technisch keine Verbindungen zu anderen Adressen zu.</li></ul>
     <h4>Bitte beachten</h4>
     <ul><li>In Meldungen keine Patienten- oder Gesundheitsdaten eintragen.</li>
@@ -604,6 +625,11 @@ function privacy() {
 
 function help() {
   sheet({ title: 'Kurzanleitung', wide: true, body: `<div class="help">
+    <h4>AFS-Lage (Abschnittsführungsstelle)</h4>
+    <ul><li>Beim „Neuer Einsatz“ die Einsatzart <b>AFS-Lage</b> wählen. Die AFS legt unter <b>Einsatzstellen</b> Aufträge an (Adresse, Hinweis, auch per Fax-Foto), jede bekommt eine laufende Nummer, und weist sie einem Fahrzeug zu.</li>
+    <li>Fahrzeuge treten mit dem Gast-Link bei (QR-Code unter „Einheit“), melden sich als Fahrzeug an und tragen den Gruppenführer ein. Sie sehen nur ihre Aufträge: Navigation, Status, Kurzbericht mit Fotos. Auf den Fahrzeuggeräten wird nichts dauerhaft gespeichert.</li>
+    <li>Solange ein Fahrzeug angemeldet ist, geht sein Standort an die AFS (📍 auf dem Gerät). Ende beim Ausbuchen oder Lageende.</li>
+    <li>„Liste Landkreis (CSV)“ und „Berichte (PDF)“ fassen alle Einsatzstellen zusammen.</li></ul>
     <h4>Umfang (Stufen)</h4>
     <ul><li>Beim Anlegen wählst du den Umfang: <b>Doku</b> (nur Dokumentation), <b>Lagekarte</b> (Karte, Grundriss, Feuerwehrpläne, Einsatzverlauf + Doku) oder <b>Große Lage</b> (zusätzlich Kräfte, Funkskizze, Wetter, Präsentation).</li>
     <li>Wird die Lage größer: oben auf das Stufen-Symbol neben den Bereichen tippen und erweitern. Alles bisher Erfasste bleibt erhalten; der Wechsel steht im Einsatzverlauf und gilt für alle verbundenen Tablets.</li></ul>
@@ -659,7 +685,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
 // auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
-export const APP_VERSION = '54';
+export const APP_VERSION = '55';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;

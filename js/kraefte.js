@@ -76,7 +76,7 @@ export function renderForces() {
     ${list.length ? `<div class="tbl-wrap"><table class="ftable"><thead><tr><th>Status</th><th>Einheit</th><th>Stärke</th><th>PA</th><th>Abschnitt</th><th>Ankunft</th><th>Auftrag</th></tr></thead><tbody>
       ${list.map(f => `<tr data-force="${f.id}" class="${f.status === 'ab' ? 'gone' : ''}">
         <td><button class="st-chip" data-status="${f.id}" style="--c:${STATUS[f.status]?.color || '#888'}">${STATUS[f.status]?.name || f.status}</button></td>
-        <td class="unit">${symbolSVG(forceSym(f), { text: symText(f) }, 'width="34" height="34"')}<div><b>${esc(f.name || f.typ || 'Einheit')}</b><small>${esc([f.name ? f.typ : '', ORGS[f.org] && f.org !== 'fw' ? ORGS[f.org] : '', f.funk].filter(Boolean).join(' · '))}</small></div></td>
+        <td class="unit">${symbolSVG(forceSym(f), { text: symText(f) }, 'width="34" height="34"')}<div><b>${esc(f.name || f.typ || 'Einheit')}</b><small>${esc([f.name ? f.typ : '', ORGS[f.org] && f.org !== 'fw' ? ORGS[f.org] : '', f.funk, f.vehKey || f.guestKey ? '📱 Tablet an Bord' : ''].filter(Boolean).join(' · '))}</small></div></td>
         <td class="num">${stText((f.staerke || [0, 0, 0]).map(x => +x || 0))}</td><td class="num">${+f.pa || ''}</td>
         <td>${secName(f.sec) ? `<span class="sec-tag" style="--c:${(e.sections || []).find(s => s.id === f.sec)?.color || '#ffd500'}">${esc(secName(f.sec))}</span>` : '<span class="muted">nicht zugeordnet</span>'}</td>
         <td class="num">${f.ankunft ? fmtTime(f.ankunft) : ''}</td><td>${esc(f.auftrag || '')}</td></tr>`).join('')}
@@ -179,7 +179,34 @@ export function reconcile(e) {
     if (symbolById(o.sym).editableText) { if (oT !== last.t && oT) f.typ = oT; else if ((f.typ || '') !== last.t) o.text = f.typ || ''; }
     f._sync = { n: f.name || '', t: f.typ || '' };
   }
-  for (const o of e.map.objects) if (!linked.has(o.id) && isVehicleObj(o)) { const id = forceFromObj(e, o); const f = e.forces.find(x => x.id === id); f._sync = { n: f.name || '', t: f.typ || '' }; }
+  for (const o of e.map.objects) if (!linked.has(o.id) && isVehicleObj(o)) {
+    // Schon gemeldete Einheit (Gast-Anmeldung desselben Tablets oder Alarmfax) übernehmen statt doppelt anzulegen
+    const f0 = (o.veh && e.forces.find(f => !f.obj && (f.guestKey === o.veh || f.vehKey === o.veh))) || matchForce(e, o.label || o.text);
+    if (f0) {
+      f0.obj = o.id; f0.sym = o.sym;
+      if (o.label) f0.name = o.label;
+      if (o.text && symbolById(o.sym).editableText) f0.typ = o.text;
+      if (f0.status === 'anfahrt') { f0.status = 'vorort'; f0.ankunft = o.t; }
+      f0._sync = { n: f0.name || '', t: f0.typ || '' };
+      continue;
+    }
+    const id = forceFromObj(e, o); const f = e.forces.find(x => x.id === id); f._sync = { n: f.name || '', t: f.typ || '' };
+  }
+}
+// Funkrufname vergleichbar machen: „ED-T FL Taufkirchen 40/1“ = „Florian Taufkirchen 40/1“ = „Taufkirchen 40 / 1“
+export function funkKey(s) {
+  const m = String(s || '').toLowerCase().match(/([a-zäöüß][a-zäöüß.-]*)?\s*(\d{1,3})\s*\/\s*(\d{1,2})\b/);
+  if (!m) return null;
+  const place = (m[1] || '').replace(/[.-]+$/, '');
+  return { place: ['fl', 'florian', 'flo', 'rk', 'rotkreuz'].includes(place) ? '' : place, nr: `${+m[2]}/${+m[3]}` };
+}
+// Noch nicht angemeldete Einheit mit gleichem Funkrufnamen (z. B. aus dem Alarmfax)
+export function matchForce(e, name) {
+  // Nur mit Ortsnamen: „40/1“ allein gibt es in mehreren Orten
+  const k = funkKey(name); if (!k?.place) return null;
+  const same = (e.forces || []).filter(f => { if (f.obj || f.guestKey || f.vehKey || f.person || f.status === 'ab') return false;
+    const fk = funkKey(f.name); return fk && fk.nr === k.nr && fk.place === k.place; });
+  return same.length === 1 ? same[0] : null;
 }
 hooks.reconcile = reconcile;
 // Einheiten ohne Zeichen auf der Karte (zum Platzieren auf der Lagekarte)

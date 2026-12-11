@@ -1,0 +1,1 @@
+Automatisches Lebenszeichen – siehe .github/workflows/supabase-keepalive.yml
