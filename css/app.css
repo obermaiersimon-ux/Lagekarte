@@ -566,3 +566,9 @@ body[data-mode=present] .pres-floors-n { display: block; position: absolute; rig
 /* Karte: Maßstab und Bedienelemente weg, Quellenangabe klein */
 body[data-mode=present] .leaflet-control-scale, body[data-mode=present] .leaflet-control-zoom { display: none !important; }
 body[data-mode=present] .leaflet-control-attribution { font-size: 8px; opacity: .6; }
+
+/* Hydranten aus OpenStreetMap */
+.hyd-icon { background: none; border: 0; }
+.hyd-icon svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+.hyd-dn { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 1px; background: #0057b8; color: #fff; font: 700 10px/13px Helvetica, Arial, sans-serif; padding: 0 3px; border-radius: 3px; white-space: nowrap; }
+.kv { padding: 6px 0; border-bottom: 1px solid var(--line, #ddd); }
