@@ -563,6 +563,13 @@ function layerDlg() {
     savePrefs(); render();
   });
 }
+function searchVariants(q) {
+  const a = q.replace(/\s*\([^)]*\)/g, '').replace(/\s+[-–]\s+[^,]*$/, '').replace(/\s+/g, ' ').trim();
+  const parts = a.split(/\s*,\s*/), street = parts[0] || '', place = parts.slice(1).join(', ');
+  const noNr = street.replace(/\s+\d+\s*[a-z]?$/i, '');
+  const ort = place.replace(/^\d{5}\s*/, '');
+  return [q, a, place ? `${noNr}, ${place}` : a, place, ort].filter(Boolean);
+}
 function searchDlg() {
   const body = `<form class="search-row"><input class="input" name="q" placeholder="Adresse oder Ort" autocomplete="off" value="${esc(S.e.ort || '')}"><button class="btn primary">Suchen</button></form><div class="results"></div>`;
   const sh = sheet({ title: 'Adresse suchen', body });
@@ -574,10 +581,18 @@ function searchDlg() {
     const q = input.value.trim(); if (!q) return;
     res.innerHTML = '<div class="hint">Suche…</div>';
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=de&q=${encodeURIComponent(q)}`);
-      const list = await r.json();
+      // Faxadressen wie „Hauptstraße 12, 84416 Taufkirchen (Vils) - Taufkirchen“ findet Nominatim oft nicht wörtlich:
+      // nacheinander vereinfachen (Klammern/Ortsteil weg, ohne Hausnummer, nur Ort)
+      const qs = [...new Set(searchVariants(q))];
+      let list = [], used = q;
+      for (const v of qs) {
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=de&countrycodes=de&q=${encodeURIComponent(v)}`);
+        list = await r.json(); used = v;
+        if (list.length) break;
+        await new Promise(r => setTimeout(r, 1100));   // Nominatim: max. 1 Anfrage pro Sekunde
+      }
       if (!list.length) { res.innerHTML = '<div class="hint">Nichts gefunden.</div>'; return; }
-      res.innerHTML = list.map((x, i) => `<button class="list-btn" data-i="${i}">${esc(x.display_name)}</button>`).join('');
+      res.innerHTML = (used !== q ? `<div class="hint">Genaue Adresse nicht gefunden – Treffer für „${esc(used)}“:</div>` : '') + list.map((x, i) => `<button class="list-btn" data-i="${i}">${esc(x.display_name)}</button>`).join('');
       res.onclick = ev => {
         const i = ev.target.closest('[data-i]')?.dataset.i; if (i == null) return;
         const x = list[i];
