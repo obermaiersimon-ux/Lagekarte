@@ -66,6 +66,7 @@ export function parseAlarmFax(text) {
     else if (k === 'hausnr' && out.strasse && !/\d/.test(out.strasse)) out.strasse += ' ' + v;
     else if (k === 'name' && (sec === 'mittel' || (sec !== 'mitteiler' && /\d{1,3}\s*\/\s*\d{1,2}/.test(v)))) mittel.push(clean(v).replace(/\s*\/\s*/g, '/'));
     else if (k === 'strasse') {
+      v = v.replace(/\s+Haus[-\s]?N\S*\s*$/i, '');   // leere Haus-Nr.
       const h = v.match(/^(.*?)\s+Haus[^:;|ı!]*[:;|ı!]\s*(.*)$/i) || v.match(/^(.*?)\s+Haus\S*\s+(.*)$/i);
       out.strasse ||= h ? clean(h[1] + ' ' + h[2]) : v;
     } else if (k === 'ort') {
