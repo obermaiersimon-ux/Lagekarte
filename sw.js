@@ -1,5 +1,5 @@
 // Lagekarte Service Worker: App offline + Kartenkacheln zwischenspeichern
-const VERSION = 'lk-v50';
+const VERSION = 'lk-v51';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/state.js', 'js/util.js', 'js/symbols.js', 'js/icons.js', 'js/gestures.js', 'js/mapmode.js', 'js/floormode.js', 'js/detect.js', 'js/sync.js', 'js/unit.js', 'js/rooms.js', 'js/planrooms.js', 'js/faxocr.js', 'js/record.js', 'js/kraefte.js', 'js/wetter.js', 'js/plaene.js', 'js/hydranten.js', 'js/e2e.js', 'vendor/supabase/supabase.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
@@ -16,8 +16,13 @@ const MAX_TILES = 4000;
 
 self.addEventListener('install', e => {
   // cache: 'reload' umgeht den HTTP-Cache, sonst kann eine Mischung aus alten und neuen Dateien entstehen
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(APP.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(APP.map(u => new Request(u, { cache: 'reload' }))))
+    // Übergang: Versionen vor v51 kennen die Freigabe noch nicht – dort einmalig sofort übernehmen
+    .then(async () => { const n = k => +(k.match(/^lk-v(\d+)$/)?.[1] || 0), old = (await caches.keys()).filter(k => k !== VERSION).map(n).filter(Boolean);
+      if (old.length && Math.max(...old) < 51) self.skipWaiting(); }));
+  // Neue Version wartet, bis die App sie freigibt (nicht mitten im Einsatz neu laden)
 });
+self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k !== VERSION && k !== TILES) await caches.delete(k);

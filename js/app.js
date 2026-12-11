@@ -18,6 +18,7 @@ document.addEventListener('submit', e => e.preventDefault(), true);
 // ---------------------------------------------------------------- Start
 function showHome() {
   document.body.dataset.screen = 'home';
+  window.__lkUpdate?.();   // wartendes Update jetzt einspielen
   syncDisconnect();
   S.e = null; S.view = null;
   unitTrack(); unitRender();
@@ -648,9 +649,9 @@ window.addEventListener('resize', () => { resizeMap(); if (document.body.dataset
 document.addEventListener('gesturestart', e => e.preventDefault());
 window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
-// Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
-// neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '50';
+// Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
+// auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
+export const APP_VERSION = '51';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -660,7 +661,26 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     if (S.e) persist();
     location.reload();
   });
+  // Update erst übernehmen, wenn kein Einsatz offen ist – sonst nur Hinweis mit „Jetzt aktualisieren“
+  let reg0 = null, ready = false;
+  const apply = () => { if (S.e) persist(); reg0?.waiting?.postMessage('skip'); };
+  const onReady = () => {
+    if (!hadController) return;
+    ready = true;
+    if (document.body.dataset.screen !== 'editor') return apply();
+    if (!$('#updBanner')) {
+      document.body.insertAdjacentHTML('beforeend', '<div id="updBanner" class="upd-banner">Neue Version bereit – wird beim Zurückgehen zur Startseite installiert. <button type="button" class="btn small">Jetzt</button></div>');
+      $('#updBanner button').addEventListener('click', apply);
+    }
+  };
+  window.__lkUpdate = () => { if (ready) apply(); };
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg0 = reg;
+    if (reg.waiting) onReady();
+    reg.addEventListener('updatefound', () => {
+      const n = reg.installing;
+      n?.addEventListener('statechange', () => { if (n.state === 'installed' && navigator.serviceWorker.controller) onReady(); });
+    });
     const check = () => { try { reg?.update?.()?.catch?.(() => {}); } catch {} };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
     setInterval(check, 30 * 60e3);

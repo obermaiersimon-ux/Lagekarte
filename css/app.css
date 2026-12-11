@@ -572,3 +572,7 @@ body[data-mode=present] .leaflet-control-attribution { font-size: 8px; opacity: 
 .hyd-icon svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
 .hyd-dn { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 1px; background: #0057b8; color: #fff; font: 700 10px/13px Helvetica, Arial, sans-serif; padding: 0 3px; border-radius: 3px; white-space: nowrap; }
 .kv { padding: 6px 0; border-bottom: 1px solid var(--line, #ddd); }
+
+/* Hinweis auf wartendes Update (nur im Einsatz sichtbar) */
+.upd-banner { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2000; background: #1b3360; color: #fff; padding: 8px 10px 8px 14px; border-radius: 10px; font-size: 14px; display: flex; gap: 10px; align-items: center; box-shadow: 0 4px 14px rgba(0,0,0,.35); max-width: calc(100vw - 24px); }
+body:not([data-screen="editor"]) .upd-banner { display: none; }
