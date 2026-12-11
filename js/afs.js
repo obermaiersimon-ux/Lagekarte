@@ -442,6 +442,7 @@ function renderVeh(msg = '') {
   if (!V.reg) {
     el.innerHTML = head + `<div class="av-body"><form class="form av-reg"><div class="hint">Anmeldung bei der Abschnittsführungsstelle. Fahrzeug: <b>${esc(V.as?.label || '')}</b>${V.as?.typ ? ' · ' + esc(V.as.typ) : ''}</div>
       <label>Name des Gruppenführers<input class="input" name="gf" autocomplete="name" placeholder="Vor- und Nachname"></label>
+      <div class="hint">Dieses Gerät ist als <b>Fahrzeug</b> eingetragen und sieht in der AFS-Lage nur seine Aufträge. Für einen AFS-Arbeitsplatz (Lagekarte, Kräfte, Funkskizze) vorher unter Einheit › „Anmeldung dieses Tablets“ auf Person oder „Nur mitarbeiten“ umstellen.</div>
       <div class="hint">Nach der Anmeldung wird der Standort dieses Geräts an die AFS übertragen (📍 oben), bis ihr euch ausbucht oder die AFS die Lage beendet. App dafür geöffnet lassen, Gerät am Ladekabel. Auf diesem Gerät wird nichts dauerhaft gespeichert.</div>
       <button class="btn primary big" type="submit">Bei der AFS anmelden</button>
       ${V.onWork ? '<button class="btn" type="button" data-v="work">Stattdessen als AFS-Arbeitsplatz öffnen</button>' : ''}</form></div>`;

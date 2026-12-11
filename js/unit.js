@@ -167,8 +167,8 @@ async function follow(force = false, forceFull = false) {
   // AFS-Lage: Fahrzeuge bekommen nur ihre Aufträge (Fahrzeug-Ansicht), nicht den ganzen Einsatz
   if (active.afs && prefs.guestAs?.kind === 'veh' && !forceFull) {
     prefs.unitFollowed = active.room; savePrefs();
-    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home(),
-      onWork: U()?.role === 'fixed' ? () => follow(true, true) : null });
+    // Fahrzeuggeräte sehen nur ihre Aufträge – Lagekarte, Kräfte, Funkskizze, Präsentation bleiben der AFS vorbehalten
+    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home() });
   }
   following = active.room;
   prefs.unitFollowed = active.room; savePrefs();
