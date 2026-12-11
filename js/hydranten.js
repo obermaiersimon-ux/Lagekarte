@@ -1,7 +1,19 @@
 // Hydranten und Löschwasserentnahmestellen aus OpenStreetMap (Overpass-API, kostenlos, ohne Schlüssel).
 // Abgefragte Gebiete werden auf dem Gerät gespeichert und sind danach auch offline sichtbar.
 const KEY = 'lk:hyd', CELL = 0.02, MAX_AGE = 30 * 864e5;
-const API = 'https://overpass-api.de/api/interpreter';
+// Hauptserver und kostenloser Spiegel (Rückfall, wenn der Hauptserver ausgelastet ist oder zu lange braucht)
+const APIS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const SEL = 'node["emergency"~"^(fire_hydrant|suction_point|water_tank|fire_water_pond)$"]';
+async function query(q, ms) {
+  for (const url of APIS) {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms);
+    try {
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac.signal });
+      if (r.ok) return (await r.json()).elements || [];
+    } catch { /* nächster Server */ } finally { clearTimeout(to); }
+  }
+  return null;
+}
 let db = null;
 function load() {
   if (db) return db;
@@ -38,21 +50,41 @@ export async function ensure(b) {
   if (!miss.length || miss.length > 64) return false;   // zu großer Ausschnitt: erst näher heranzoomen
   const s = Math.min(...miss.map(c => c[0])) * CELL, n = (Math.max(...miss.map(c => c[0])) + 1) * CELL;
   const w = Math.min(...miss.map(c => c[1])) * CELL, e = (Math.max(...miss.map(c => c[1])) + 1) * CELL;
-  const q = `[out:json][timeout:25];node["emergency"~"^(fire_hydrant|suction_point|water_tank|fire_water_pond)$"](${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)});out body;`;
+  const q = `[out:json][timeout:25];${SEL}(${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)});out body;`;
   busy = true;
   try {
-    const r = await fetch(API, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-    if (!r.ok) return false;
-    const els = (await r.json()).elements || [];
+    const els = await query(q, 20000);
+    if (!els) return false;
     for (const [i, j] of cellsOf(s + 1e-9, w + 1e-9, n - 1e-9, e - 1e-9)) d.cells[ck(i, j)] = { t: now, h: [] };
     for (const el of els) { if (el.lat == null) continue; const c = d.cells[ck(Math.floor(el.lat / CELL), Math.floor(el.lon / CELL))]; if (c) c.h.push(pack(el)); }
     save();
     return true;
   } catch { return false; } finally { busy = false; }
 }
+// Schnellabfrage nur im Nahbereich des Einsatzorts (kleine Anfrage = schnelle Antwort), läuft vor dem großen Gebiet
+const NEAR_R = 200, nearBusy = new Set();
+export async function near(ll) {
+  if (!ll || navigator.onLine === false) return false;
+  const d = load(); d.near ||= {};
+  const k = `${ll[0].toFixed(4)},${ll[1].toFixed(4)}`;
+  if (nearBusy.has(k) || (d.near[k] && Date.now() - d.near[k].t < MAX_AGE)) return false;
+  const c = d.cells[ck(Math.floor(ll[0] / CELL), Math.floor(ll[1] / CELL))];
+  if (c && Date.now() - c.t < MAX_AGE) return false;   // Gebiet schon vollständig da
+  nearBusy.add(k);
+  try {
+    const els = await query(`[out:json][timeout:10];${SEL}(around:${NEAR_R},${ll[0].toFixed(6)},${ll[1].toFixed(6)});out body;`, 8000);
+    if (!els) return false;
+    d.near[k] = { t: Date.now(), h: els.filter(el => el.lat != null).map(pack) };
+    const ks = Object.keys(d.near); if (ks.length > 50) ks.sort((a, b) => d.near[a].t - d.near[b].t).slice(0, ks.length - 50).forEach(x => delete d.near[x]);
+    save();
+    return true;
+  } finally { nearBusy.delete(k); }
+}
 export function within(b) {
-  const d = load(), out = [];
-  for (const [i, j] of cellsOf(b.s, b.w, b.n, b.e)) for (const h of d.cells[ck(i, j)]?.h || []) if (h[1] >= b.s && h[1] <= b.n && h[2] >= b.w && h[2] <= b.e) out.push(h);
+  const d = load(), out = [], seen = new Set();
+  const add = h => { if (!seen.has(h[0]) && h[1] >= b.s && h[1] <= b.n && h[2] >= b.w && h[2] <= b.e) { seen.add(h[0]); out.push(h); } };
+  for (const [i, j] of cellsOf(b.s, b.w, b.n, b.e)) (d.cells[ck(i, j)]?.h || []).forEach(add);
+  for (const v of Object.values(d.near || {})) v.h.forEach(add);
   return out;
 }
 export const KIND_NAME = { uh: 'Unterflurhydrant', ueh: 'Überflurhydrant', wh: 'Wandhydrant', rohr: 'Steigrohr/Saugrohr', h: 'Hydrant', saug: 'Saugstelle', tank: 'Löschwasserbehälter', teich: 'Löschteich' };

@@ -86,6 +86,7 @@ export function openMap() {
   setTool('select');
   setTimeout(() => map.invalidateSize(), 50);
   render();
+  preloadHyd(S.e.ziel || (S.e.map.center && (S.e.map.zoom ?? 0) >= 15 ? S.e.map.center : null));
   hydSoon();
 }
 export function resizeMap() { if (inited) map.invalidateSize(); }
@@ -595,7 +596,12 @@ function hydIcon(kind, sz) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${sz}" height="${sz}">${shape}<text x="32" y="${32 + fs * 0.36}" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="800" font-size="${fs}" fill="#fff">${lab}</text></svg>`;
 }
 let hydTimer = 0;
-function hydSoon() { clearTimeout(hydTimer); hydTimer = setTimeout(drawHyd, 350); }
+// Nahbereich um den Einsatzort sofort laden (auch schon beim Anlegen, bevor die Karte geöffnet ist)
+export function preloadHyd(ll) {
+  if (!ll || prefs.hydrants === false) return;
+  HYD.near(ll).then(ok => { if (ok && inited && S.e) drawHyd(false); });
+}
+function hydSoon() { clearTimeout(hydTimer); hydTimer = setTimeout(drawHyd, 150); }
 function hydBounds() {
   const b = map.getBounds().pad(0.15);
   return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() };
@@ -650,7 +656,7 @@ export async function locateEinsatz(q) {
         skipSave = false;
         const exact = v === q || v === searchVariants(q)[1];
         map.setView([+x.lat, +x.lon], exact ? 18 : 15, { animate: false });
-        if (exact && !S.e.ziel) { S.e.ziel = [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)]; persist(); }
+        if (exact && !S.e.ziel) { S.e.ziel = [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)]; persist(); preloadHyd(S.e.ziel); }
         toast(exact ? 'Karte auf Einsatzort gestellt' : `Genaue Adresse nicht gefunden – Karte auf „${v}“ gestellt`, 3500);
         return true;
       }
