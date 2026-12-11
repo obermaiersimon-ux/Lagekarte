@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, locateEinsatz, navDlg, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
+import { openMap, preloadHyd, locateEinsatz, navDlg, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } from './floormode.js';
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
@@ -234,7 +234,7 @@ function applyFax(e, r) {
   pendingFax = { id: e.id, data: r };
   e.alarm = { prio: r.prio || '', nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
   // Koordinaten aus dem Fax: Karte gleich auf den Einsatzort stellen (keine Adresssuche nötig)
-  if (r.koord) { e.alarm.koord = r.koordText || ''; e.map.center = [+r.koord.lat.toFixed(6), +r.koord.lng.toFixed(6)]; e.map.zoom = 18; e.ziel = [...e.map.center]; }
+  if (r.koord) { e.alarm.koord = r.koordText || ''; e.map.center = [+r.koord.lat.toFixed(6), +r.koord.lng.toFixed(6)]; e.map.zoom = 18; e.ziel = [...e.map.center]; preloadHyd(e.ziel); }
   // Alarmierte Einsatzmittel landen als „Anfahrt“ im Pool der Funkskizze
   e.forces ||= [];
   for (const name of String(r.einsatzmittel || '').split(/\s*,\s*/).filter(Boolean)) {
@@ -649,7 +649,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '48';
+export const APP_VERSION = '49';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
