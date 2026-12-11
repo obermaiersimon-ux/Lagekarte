@@ -46,13 +46,14 @@
     <button class="host-tag" id="hostTag" hidden></button>
     <div class="seg" id="modeSeg">
       <button data-mode="menu" class="seg-home" aria-label="Übersicht" title="Übersicht"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
-      <button data-mode="map">Lagekarte</button>
-      <button data-mode="forces">Kräfte</button>
-      <button data-mode="radio">Funkskizze</button>
-      <button data-mode="weather">Wetter</button>
-      <button data-mode="doku">Doku</button>
-      <button data-mode="present">Präsentation</button>
+      <button data-mode="map" data-lv="2">Lagekarte</button>
+      <button data-mode="forces" data-lv="3">Kräfte</button>
+      <button data-mode="radio" data-lv="3">Funkskizze</button>
+      <button data-mode="weather" data-lv="3">Wetter</button>
+      <button data-mode="doku" data-lv="1">Doku</button>
+      <button data-mode="present" data-lv="3">Präsentation</button>
     </div>
+    <button class="level-btn" id="levelBtn" aria-label="Umfang des Einsatzes (Stufe)"></button>
     <div class="seg sub" id="subSeg">
       <button data-mode="map">Karte</button>
       <button data-mode="floor">Grundriss</button>

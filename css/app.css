@@ -516,3 +516,32 @@ body[data-mode=doku] #exportBtn, body[data-mode=doku] #undoBtn, body[data-mode=d
 .closed-chip { display: inline-block; vertical-align: middle; margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #e3e9f3; color: var(--dark); font-size: 12px; font-weight: 700; }
 /* Schrift der taktischen Zeichen (DV 102) */
 @font-face { font-family: "Roboto Slab"; font-weight: bold; font-style: normal; src: url("../vendor/taktische-zeichen/RobotoSlab-Bold.woff") format("woff"); }
+
+/* ---------- Stufen (Umfang des Einsatzes) ---------- */
+body[data-level=doku] #modeSeg [data-lv="2"], body[data-level=doku] #modeSeg [data-lv="3"],
+body[data-level=karte] #modeSeg [data-lv="3"] { display: none; }
+.lv-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; flex: none; }
+.lv-bars i { width: 5px; border-radius: 1.5px; background: currentColor; opacity: .3; }
+.lv-bars i:nth-child(1) { height: 7px; } .lv-bars i:nth-child(2) { height: 11px; } .lv-bars i:nth-child(3) { height: 16px; }
+.lv-bars i.on { opacity: 1; }
+.level-btn { flex: none; border: 0; background: var(--dark2); color: #fff; border-radius: 10px; padding: 6px 10px; margin-left: 8px; min-height: 38px; display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.level-btn b { background: var(--red); color: #fff; border-radius: 6px; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; }
+body[data-level=gross] .level-btn > span:not(.lv-bars) { display: none; }
+@media (max-width: 1100px) { .level-btn > span:not(.lv-bars) { display: none; } }
+.lv-chip { display: inline-block; vertical-align: middle; margin-right: 4px; padding: 0 7px; border-radius: 8px; background: #eef1f6; color: var(--dark); font-size: 12px; font-weight: 700; }
+.lv-pick { display: flex; flex-direction: column; gap: 6px; }
+.lv-pick-t { font-weight: 600; }
+.lv-pick .seg-btn { gap: 8px; }
+.lv-opt { display: flex; align-items: center; gap: 14px; text-align: left; }
+.lv-opt .lv-bars { height: 22px; color: var(--dark); }
+.lv-opt .lv-bars i { width: 7px; } .lv-opt .lv-bars i:nth-child(1) { height: 9px; } .lv-opt .lv-bars i:nth-child(2) { height: 15px; } .lv-opt .lv-bars i:nth-child(3) { height: 22px; }
+.lv-opt > span:not(.lv-bars) { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.lv-opt small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.lv-opt em { font-style: normal; font-size: 12px; font-weight: 700; color: #fff; background: var(--dark); border-radius: 8px; padding: 2px 8px; }
+.lv-opt.on { border-color: var(--dark); box-shadow: inset 0 0 0 1px var(--dark); }
+.lv-more { width: 100%; border: 2px dashed #b8c4d8; background: #f7f9fc; border-radius: 16px; padding: 16px 18px; margin-bottom: 14px; display: flex; align-items: center; gap: 14px; text-align: left; color: var(--text); cursor: pointer; }
+.lv-more .lv-bars { color: var(--dark); height: 22px; }
+.lv-more > span:not(.lv-bars) { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.lv-more > span b { font-size: 18px; }
+.lv-more small { color: var(--muted); font-size: 14px; }
+.lv-more .lv-plus { background: var(--red); color: #fff; border-radius: 10px; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; font-size: 26px; }
