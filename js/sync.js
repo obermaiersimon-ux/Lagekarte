@@ -1,6 +1,7 @@
 // Gemeinsames Bearbeiten über Supabase.
 // Sparsam: Es werden nur geänderte Einzelteile (Zeichen, Einträge, Geschosse) übertragen,
 // live per Broadcast an die anderen Geräte und dauerhaft in einer einzigen Tabelle.
+import { logWeather } from './afspdf.js';
 import { S, saveEinsatz, emit, prefs, savePrefs, blankFloor, hooks } from './state.js';
 import { uid, toast, sheet, esc, $ } from './util.js';
 import * as E2E from './e2e.js';
@@ -258,7 +259,7 @@ function applyRow(e, r) {
   else if (p === 'j') put(e.jobs ||= [], id, r);
   else if (p === 's') put(e.sections ||= [], id, r);
   else if (p === 'el') e.el = r.deleted ? {} : r.data;
-  else if (p === 'wx') { if (r.deleted) delete e.weather; else e.weather = r.data; }
+  else if (p === 'wx') { if (r.deleted) delete e.weather; else { e.weather = r.data; logWeather(e, r.data); } }
   else if (p === 'fb') { e.floorBg ||= {}; if (r.deleted) delete e.floorBg[id]; else e.floorBg[id] = r.data; }
   else if (p === 'img') { if (r.deleted) delete e.map.image; else e.map.image = r.data; }
 }

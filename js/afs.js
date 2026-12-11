@@ -15,6 +15,7 @@ import { S, prefs, savePrefs, commit } from './state.js';
 import { uid, toast, sheet, esc, $, $$, confirmDlg, fmtTime, fmtDateTime, shareOrDownload, safeName } from './util.js';
 import { api } from './sync.js';
 import * as E2E from './e2e.js';
+import * as PDF from './afspdf.js';
 
 export const STATUS = {
   offen: { name: 'offen', c: '#c8102e' },
@@ -87,6 +88,7 @@ async function getRows(room, q = x => x) {
 // ================================================================= AFS-Seite
 let A = null;   // { room, chIn, chGps, veh: Map, lastU, timer }
 let hooks = { isHost: () => false, readFax: null, approve: null, pending: () => 0 };
+PDF.initAfsPdf({ vehicles: () => vehicles(), photo: id => photo(id), csv: e => csvBlob(e) });
 export function initAfs(h) { hooks = { ...hooks, ...h }; }
 const redraw = () => window.dispatchEvent(new Event('lk:afs'));
 // Angemeldete Fahrzeuge, nach Status sortiert (1, 2, 3, 4), dann Name
@@ -199,6 +201,7 @@ function ingest(rows) {
       j.ts ||= {};
       if (k === 'st') {
         j.ts[d.status] = d.t;
+        for (const [k, t] of Object.entries(d.ts || {})) if (STATUS[k] && !j.ts[k]) j.ts[k] = t;   // Zwischenstände, die die AFS nicht einzeln gesehen hat
         if (ORDER.indexOf(d.status) > ORDER.indexOf(j.status)) j.status = d.status;
         if (host) e.log.push({ id: uid(), t: d.t, text: `ESt ${nr3(j.nr)}: ${j.vehName || 'Fahrzeug'} – ${STATUS[d.status].name}` });
       } else {
@@ -223,6 +226,9 @@ function ensureForces() {
   const e = S.e; if (!e?.afs || !hooks.isHost()) return;
   // Mannstärke aus der Anmeldung: 1 Unterführer (GF) + Rest Mannschaft
   const st = v => { const n = Math.max(0, +v.staerke || 0); return n ? [0, 1, n - 1] : [0, 1, 8]; };
+  const key = v => JSON.stringify([v.label, v.typ, v.gf, v.staerke, v.tools]);
+  const reg = vehicles().filter(v => key(v) !== key(e.afsUnits?.[v.uid] || {}));
+  if (reg.length) commit(e => { e.afsUnits ||= {}; for (const v of reg) e.afsUnits[v.uid] = { label: v.label, typ: v.typ || '', gf: v.gf || '', staerke: +v.staerke || 0, tools: v.tools || [], t: e.afsUnits[v.uid]?.t || v.t || Date.now() }; });
   const add = vehicles().filter(v => !(e.forces || []).some(f => f.afsUid === v.uid));
   const upd = vehicles().filter(v => +v.staerke && (e.forces || []).some(f => f.afsUid === v.uid && String(f.staerke) !== String(st(v))));
   if (!add.length && !upd.length) return;
@@ -384,10 +390,11 @@ export function renderAfsDone() {
   const el = $('#afsDoneView'); const e = S.e; if (!el || !e?.afs) return;
   const done = (e.jobs || []).filter(j => j.status === 'erledigt').sort((a, b) => (b.ts?.erledigt || 0) - (a.ts?.erledigt || 0) || b.nr - a.nr);
   el.innerHTML = `<div class="page afs-page">
-    <div class="afs-bar"><h2>Abgeschlossene Einsätze (${done.length})</h2><span class="spacer"></span><button class="btn" data-afs="csv">Liste Landkreis (CSV)</button><button class="btn" data-afs="print">Berichte (PDF)</button></div>
+    <div class="afs-bar"><h2>Abgeschlossene Einsätze (${done.length})</h2><span class="spacer"></span><button class="btn primary" data-afs="total">Gesamtbericht (PDF)</button><button class="btn" data-afs="listpdf">Einsatzliste (PDF)</button><button class="btn" data-afs="csv">Liste Landkreis (CSV)</button><button class="btn" data-afs="folder">Berichtsmappe (ZIP)</button></div>
+    <p class="hint">Gesamtbericht mit Wetterverlauf, allen Einsatzstellen und Zeiten, Fahrzeugen mit Gruppenführer und Unterschrift Leiter AFS. Die Berichtsmappe enthält zusätzlich jeden Kurzbericht als eigene PDF-Datei und die Einsatzliste.${S.e.afsSign ? ` Unterschrieben von ${esc(S.e.afsSign.name)} um ${hhmm(S.e.afsSign.t)}.` : ''}</p>
     ${done.length ? `<div class="tbl-wrap"><table class="ftable afs-done"><thead><tr><th>Nr.</th><th>Stichwort</th><th>Einsatzort</th><th>Prio</th><th>Fahrzeug</th><th>Gruppenführer</th><th>Zugewiesen</th><th>Erledigt</th><th>Bericht</th></tr></thead><tbody>
       ${done.map(j => `<tr data-rep="${j.id}"><td class="num"><b>${nr3(j.nr)}</b></td><td>${esc(j.title || '')}${toolTags(j.tools)}</td><td>${esc(j.adr || '')}</td><td>${prioTag(j)}</td><td>${esc(j.vehName || '')}</td><td>${esc(j.report?.gf || j.gf || '')}</td>
-        <td class="num">${hhmm(j.ts?.zugewiesen)}</td><td class="num">${hhmm(j.ts?.erledigt)}</td><td>${j.report ? `<button class="btn small" data-rep="${j.id}">Bericht${j.report.photos?.length ? ` · ${j.report.photos.length} 📷` : ''}</button>` : '–'}</td></tr>`).join('')}
+        <td class="num">${hhmm(j.ts?.zugewiesen)}</td><td class="num">${hhmm(j.ts?.erledigt)}</td><td>${j.report ? `<button class="btn small" data-rep="${j.id}">Bericht${j.report.photos?.length ? ` · ${j.report.photos.length} 📷` : ''}</button> <button class="btn small" data-rpdf="${j.id}">PDF</button>` : '–'}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty-state"><p>Noch keine abgeschlossenen Einsätze.</p><p class="hint">Sobald ein Fahrzeug seinen Kurzbericht schickt, erscheint die Einsatzstelle hier.</p></div>'}
   </div>`;
 }
@@ -400,6 +407,10 @@ export function wireAfs(geocode) {
     if (a === 'approve') return hooks.approve?.();
     if (a === 'csv') return exportCsv();
     if (a === 'print') return printReports();
+    if (a === 'total') return PDF.exportTotal();
+    if (a === 'listpdf') return PDF.exportList();
+    if (a === 'folder') return PDF.exportFolder();
+    const rp = ev.target.closest('[data-rpdf]'); if (rp) { const j = S.e.jobs.find(x => x.id === rp.dataset.rpdf); if (j) PDF.exportReport(j); return; }
     if (a === 'done') return window.dispatchEvent(new CustomEvent('lk:mode', { detail: 'afsdone' }));
     const sw = ev.target.closest('[data-sw]'); if (sw) { const v = vehOf(sw.dataset.sw); if (v) quitSw(v); return; }
     const rep = ev.target.closest('[data-rep]'); if (rep) return reportDlg(rep.dataset.rep);
@@ -422,18 +433,20 @@ async function reportDlg(id) {
     <div><b>Fahrzeug</b><span>${esc(j.vehName || '')}</span></div><div><b>Gruppenführer</b><span>${esc(r.gf || '')}</span></div>
     <div><b>Zeit</b><span>${esc(r.beginn || '')} – ${esc(r.ende || '')}</span></div><div><b>Einsatzkräfte</b><span>${esc(r.kraefte || '')}</span></div>
     <div><b>Maßnahmen</b><span>${esc((r.mass || []).join(', '))}</span></div><div><b>Bemerkung</b><span>${esc(r.text || '')}</span></div></div>
-    <div class="afs-photos">${imgs.map(s => s ? `<img src="${s}" alt="">` : '<div class="hint">Foto wird geladen…</div>').join('')}</div>` });
+    <div class="afs-photos">${imgs.map(s => s ? `<img src="${s}" alt="">` : '<div class="hint">Foto wird geladen…</div>').join('')}</div>`,
+    buttons: [{ label: 'Schließen' }, { label: 'Als PDF', cls: 'primary', onClick: () => { PDF.exportReport(j); } }] });
 }
 
 // ---------------------------------------------------------------- Liste für den Landkreis / Berichte
 // Vorläufiges Format (Semikolon-CSV für Excel) – wird an die Vorlage des Landkreises angepasst
-export function exportCsv(e = S.e) {
-  const cols = ['Lfd. Nr.', 'Datum', 'Eingang', 'Leitstellen-Nr.', 'Stichwort', 'Einsatzort', 'Fahrzeug', 'Gruppenführer', 'Zugewiesen', 'An Einsatzstelle', 'Erledigt', 'Beginn', 'Ende', 'Einsatzkräfte', 'Maßnahmen', 'Bemerkung', 'Fotos', 'Status'];
+export function exportCsv(e = S.e) { shareOrDownload(csvBlob(e), safeName(e.title) + '_Einsatzliste.csv'); }
+export function csvBlob(e = S.e) {
+  const cols = ['Lfd. Nr.', 'Datum', 'Eingang', 'Leitstellen-Nr.', 'Stichwort', 'Einsatzort', 'Fahrzeug', 'Gruppenführer', 'Zugewiesen', 'Übernommen', 'An Einsatzstelle', 'Erledigt', 'Beginn', 'Ende', 'Einsatzkräfte', 'Maßnahmen', 'Bemerkung', 'Fotos', 'Status'];
   const q = v => { v = String(v ?? ''); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const rows = (e.jobs || []).slice().sort((a, b) => a.nr - b.nr).map(j => [nr3(j.nr), new Date(j.t).toLocaleDateString('de-DE'), hhmm(j.t), j.lnr || '', j.title, j.adr, j.vehName || '', j.report?.gf || j.gf || '',
-    hhmm(j.ts?.zugewiesen), hhmm(j.ts?.vorort), hhmm(j.ts?.erledigt), j.report?.beginn || '', j.report?.ende || '', j.report?.kraefte || '', (j.report?.mass || []).join(', '), j.report?.text || '', j.report?.photos?.length || 0, STATUS[j.status].name]);
+    hhmm(j.ts?.zugewiesen), hhmm(j.ts?.uebernommen), hhmm(j.ts?.vorort), hhmm(j.ts?.erledigt), j.report?.beginn || '', j.report?.ende || '', j.report?.kraefte || '', (j.report?.mass || []).join(', '), j.report?.text || '', j.report?.photos?.length || 0, STATUS[j.status].name]);
   const csv = '﻿' + [cols, ...rows].map(r => r.map(q).join(';')).join('\r\n');
-  shareOrDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), safeName(e.title) + '_Einsatzliste.csv');
+  return new Blob([csv], { type: 'text/csv;charset=utf-8' });
 }
 export async function printReports(e = S.e) {
   const jobs = (e.jobs || []).slice().sort((a, b) => a.nr - b.nr);
@@ -692,10 +705,10 @@ async function setFms(n) {
   catch { signal.err(); toast('Status konnte nicht gesendet werden (kein Netz?) – bitte erneut drücken', 4000); }
 }
 async function setStatus(j, status) {
-  j.status = status; if (status === 'vorort') j.vorortT = Date.now(); renderVeh();
+  j.status = status; if (status === 'vorort') j.vorortT = Date.now(); (j.tsv ||= {})[status] = Date.now(); renderVeh();
   if (status === 'uebernommen' && (V.reg?.fms || 1) !== 4) setFms(3);
   if (status === 'vorort') setFms(4);
-  await queue([{ id: 'st:' + j.id, data: { id: j.id, status, t: Date.now(), uid: V.myUid } }]);
+  await queue([{ id: 'st:' + j.id, data: { id: j.id, status, t: Date.now(), uid: V.myUid, ts: { ...j.tsv } } }]);
 }
 async function checkout() {
   if (!V || !await confirmDlg('Aus der AFS-Lage ausbuchen? Die Ortung endet, offene Aufträge gehen an die AFS zurück.', 'Ausbuchen', true)) return;
