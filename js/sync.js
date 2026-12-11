@@ -150,6 +150,22 @@ export async function lib() {
 }
 // Ein gemeinsamer Client; jedes Gerät meldet sich einmalig anonym an (eigene, dauerhafte Geräte-ID)
 let shared = null, authP = null;
+// Verständliche Fehlermeldung für die Einrichtung
+export function sbError(err) {
+  const m = String(err?.message || err || '');
+  if (/anonymous sign-ins are disabled/i.test(m)) return 'Anonyme Anmeldungen sind in Supabase aus (Authentication › Sign In / Providers › „Allow anonymous sign-ins“ einschalten und speichern).';
+  if (/invalid api key|no api key|apikey|jwt|401/i.test(m)) return 'Der Key passt nicht – bitte den „publishable“ Key (sb_publishable_…) neu kopieren.';
+  if (/load failed|failed to fetch|networkerror|network request failed|content security/i.test(m) || !m)
+    return navigator.onLine === false ? 'Keine Internetverbindung.' : 'Supabase nicht erreichbar – bitte die Project URL prüfen (Form https://xxxx.supabase.co).';
+  if (/rate limit|too many/i.test(m)) return 'Zu viele Anmeldungen in kurzer Zeit – bitte in einer Stunde erneut versuchen.';
+  return m;
+}
+// Project URL aus verschiedenen Eingaben ableiten (Dashboard-Link, Projekt-ID, URL mit Pfad)
+export function normUrl(v) {
+  v = String(v || '').trim();
+  const ref = v.match(/dashboard\/project\/([a-z0-9]{15,30})/i)?.[1] || v.match(/^https?:\/\/([a-z0-9]{15,30})\.supabase\.co/i)?.[1] || v.match(/^([a-z0-9]{15,30})$/i)?.[1];
+  return ref ? `https://${ref.toLowerCase()}.supabase.co` : null;
+}
 export async function api() {
   await lib();
   const cfg = prefs.sb.url + '|' + prefs.sb.key;
@@ -227,7 +243,7 @@ export async function connect(e) {
   if (!e?.sync?.room || !e.sync.unit || !configured()) return setState('off');
   eid = e.id; room = e.sync.room; unit = e.sync.unit; hashes = loadHashes(eid);
   setState('busy');
-  try { sb = await api(); } catch (err) { return setState('err', err.message || 'Anmeldung fehlgeschlagen'); }
+  try { sb = await api(); } catch (err) { return setState('err', sbError(err)); }
   if (eid !== e.id) return;
   chan = sb.channel(`lk:${unit}:${room}`, { config: { private: true, broadcast: { self: false }, presence: { key: uid() } } });
   chan.on('broadcast', { event: 'rows' }, ({ payload }) => receiveSealed(payload.rows));
@@ -345,8 +361,10 @@ export function setupDlg(after) {
     title: 'Supabase verbinden', body, wide: true, buttons: [
       { label: 'Abbrechen' },
       { label: 'Speichern', cls: 'primary', onClick: () => {
-        const f = new FormData(body), url = f.get('url').trim().replace(/\/+$/, ''), key = f.get('key').trim();
-        if (!/^https:\/\/.+/.test(url) || key.length < 20) { toast('Bitte URL und Key prüfen'); return false; }
+        const f = new FormData(body), url = normUrl(f.get('url')), key = f.get('key').trim().replace(/\s+/g, '');
+        if (!url) { toast('Project URL nicht erkannt – Form https://xxxx.supabase.co (Project Settings › Data API)', 6000); return false; }
+        if (/^sb_secret_/.test(key)) { toast('Das ist der geheime Key – bitte den „publishable“ Key (sb_publishable_…) verwenden', 6000); return false; }
+        if (key.length < 20) { toast('Key zu kurz – bitte vollständig kopieren', 4000); return false; }
         prefs.sb = { url, key }; savePrefs(); toast('Supabase gespeichert'); after?.();
       } },
     ],
@@ -358,7 +376,7 @@ export async function join(code, unitId, openFn) {
   const { listEinsaetze, loadEinsatz } = await import('./state.js');
   for (const x of listEinsaetze()) { const ex = loadEinsatz(x.id); if (ex?.sync?.room === code) return openFn(ex.id); }
   let c;
-  try { c = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message, 5000); }
+  try { c = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + sbError(err), 7000); }
   const { data, error } = await c.from('lk_items').select('id,kind,data,u,deleted').eq('room', code);
   if (error) return toast('Fehler: ' + error.message, 5000);
   if (!data.length) return toast('Einsatz noch nicht verfügbar – bitte gleich erneut versuchen', 4000);

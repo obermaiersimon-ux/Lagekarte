@@ -6,7 +6,7 @@
 // - Das startende Tablet ist Host; die Rolle kann (unter Stammgeräten) übergeben oder übernommen werden.
 import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
-import { configured, setupDlg, api, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
+import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
 import * as E2E from './e2e.js';
 
@@ -232,7 +232,7 @@ async function createUnit() {
   if (!configured()) return setupDlg(createUnit);
   const name = await promptDlg('Neue Einheit', '', 'Name, z. B. FF Taufkirchen');
   if (!name) return;
-  try { sb = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message + ' – sind anonyme Anmeldungen in Supabase erlaubt?', 6000); }
+  try { sb = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + sbError(err), 9000); }
   const { data, error } = await sb.rpc('lk_create_unit', { p_name: name, p_dev: myName() });
   if (error) return toast('Fehler: ' + error.message, 6000);
   prefs.unit = { id: data.id, key: data.fixed_key, ek: E2E.newKey(), name, role: 'fixed' };
