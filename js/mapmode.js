@@ -531,6 +531,7 @@ function buildControls() {
   c.innerHTML = `
     <button class="fab" data-act="search" title="Adresse suchen">${ICON.search}</button>
     <button class="fab" data-act="layers" title="Kartenansicht">${ICON.layers}</button>
+    <button class="fab" data-act="nav" title="Navigation zum Einsatzort">${ICON.nav}</button>
     <button class="fab" data-act="locate" title="Mein Standort">${ICON.locate}</button>
     <button class="fab" data-act="park" title="Fahrzeug hier abstellen">${ICON.park}</button>
     <button class="fab" data-act="rec" title="Aufzeichnungen (alle 15 min)">${ICON.rec}</button>
@@ -540,6 +541,7 @@ function buildControls() {
     if (a === 'search') searchDlg();
     if (a === 'layers') layerDlg();
     if (a === 'locate') locate();
+    if (a === 'nav') navDlg();
     if (a === 'park') parkVehicle();
     if (a === 'rec') recordDlg();
     if (a === 'log') { document.body.classList.toggle('log-open'); setTimeout(() => map.invalidateSize(), 260); }
@@ -573,6 +575,21 @@ function layerDlg() {
   });
 }
 let skipSave = false;
+// Navigation zum Einsatzort: öffnet Apple Karten bzw. Google Maps (kostenlos, keine eigene Routenberechnung)
+export function navDlg(e = S.e) {
+  if (!e) return;
+  const ll = e.ziel, addr = e.ort || [e.alarm?.strasse || '', e.alarm?.ort || ''].filter(Boolean).join(', ');
+  if (!ll && !addr) return toast('Kein Einsatzort bekannt – bitte unter „Einsatzdaten“ eintragen oder auf der Karte suchen.', 4500);
+  const dest = ll ? `${ll[0]},${ll[1]}` : addr;
+  const apple = `https://maps.apple.com/?daddr=${encodeURIComponent(dest)}&dirflg=d`;
+  const google = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=driving`;
+  sheet({ title: 'Navigation zum Einsatzort', body: `<div class="hint">${esc(addr || 'Einsatzort')}${ll ? ` · ${ll[0].toFixed(5)}, ${ll[1].toFixed(5)}` : ''}</div>
+    <div class="list nav-list">
+      <a class="list-btn" href="${apple}" target="_blank" rel="noopener">Apple Karten</a>
+      <a class="list-btn" href="${google}" target="_blank" rel="noopener">Google Maps</a></div>
+    <div class="hint">${ll ? 'Ziel sind die Koordinaten aus dem Alarmfax bzw. der gefundene Einsatzort.' : 'Ziel ist die Adresse (keine Koordinaten bekannt).'} Die Route berechnet die Karten-App.</div>` });
+}
+
 // Einsatzort automatisch anfahren (beim ersten Öffnen eines neuen Einsatzes mit Adresse)
 export async function locateEinsatz(q) {
   if (!q || navigator.onLine === false) return false;
@@ -585,6 +602,7 @@ export async function locateEinsatz(q) {
         skipSave = false;
         const exact = v === q || v === searchVariants(q)[1];
         map.setView([+x.lat, +x.lon], exact ? 18 : 15, { animate: false });
+        if (exact && !S.e.ziel) { S.e.ziel = [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)]; persist(); }
         toast(exact ? 'Karte auf Einsatzort gestellt' : `Genaue Adresse nicht gefunden – Karte auf „${v}“ gestellt`, 3500);
         return true;
       }
@@ -627,7 +645,9 @@ function searchDlg() {
         const i = ev.target.closest('[data-i]')?.dataset.i; if (i == null) return;
         const x = list[i];
         map.setView([+x.lat, +x.lon], 18);
-        if (!S.e.ort) { S.e.ort = q; persist(); }
+        if (!S.e.ziel) S.e.ziel = [+(+x.lat).toFixed(6), +(+x.lon).toFixed(6)];
+        if (!S.e.ort) S.e.ort = q;
+        persist();
         sh.close();
       };
     } catch { res.innerHTML = '<div class="hint">Suche nicht möglich (offline?).</div>'; }
