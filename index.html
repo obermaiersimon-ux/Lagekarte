@@ -48,9 +48,10 @@
     <div class="seg" id="modeSeg">
       <button data-mode="menu" class="seg-home" aria-label="Übersicht" title="Übersicht"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></button>
       <button data-mode="afs" data-lv="1" class="afs-only">Einsatzstellen</button>
+      <button data-mode="afsdone" data-lv="1" class="afs-only">Abgeschlossen</button>
       <button data-mode="map" data-lv="2">Lagekarte</button>
       <button data-mode="forces" data-lv="3">Kräfte</button>
-      <button data-mode="radio" data-lv="3">Funkskizze</button>
+      <button data-mode="radio" data-lv="3" class="no-afs">Funkskizze</button>
       <button data-mode="weather" data-lv="3">Wetter</button>
       <button data-mode="doku" data-lv="1">Doku</button>
       <button data-mode="present" data-lv="3">Präsentation</button>
@@ -102,6 +103,7 @@
     <section id="presSide" class="pres-panel"></section>
     <section id="menuView" class="view pageview"></section>
     <section id="afsView" class="view pageview"></section>
+    <section id="afsDoneView" class="view pageview"></section>
     <section id="forceView" class="view pageview"></section>
     <section id="radioView" class="view pageview"></section>
     <section id="weatherView" class="view pageview"></section>

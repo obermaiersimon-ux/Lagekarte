@@ -1,7 +1,7 @@
 // Kräfteübersicht und Funkskizze / Einsatzabschnitte
 // Daten im Einsatz: e.forces (Einheiten), e.sections (Einsatzabschnitte), e.el (Einsatzleitung)
 import { S, commit, hooks } from './state.js';
-import { FMS, fmsOf, vehOf, vehicles as afsVehicles, dispFms, TOOLS } from './afs.js';
+import { FMS, fmsOf, vehOf, vehicles as afsVehicles, dispFms, TOOLS, quitSw, swOn } from './afs.js';
 import { SYMBOLS, symbolById, symbolSVG } from './symbols.js';
 import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload, safeName, fmtTime, fmtDateTime, toLocalInput, loadImage, svgDataUrl } from './util.js';
 
@@ -59,6 +59,7 @@ export function renderForces() {
       if (a === 'add') return editForce(null);
       if (a === 'import') return importFromMap();
       if (a === 'csv') return exportForcesCSV();
+      const sw = e.target.closest('[data-sw]'); if (sw) { const x = vehOf(sw.dataset.sw); if (x) quitSw(x); return; }
       const st = e.target.closest('[data-status]'); if (st) return statusDlg(st.dataset.status);
       const row = e.target.closest('[data-force]'); if (row) editForce(row.dataset.force);
     });
@@ -106,6 +107,7 @@ function renderAfsForces(v, e) {
     return `<div class="fc-card" ${f ? `data-force="${f.id}"` : ''}>${symbolSVG(f ? forceSym(f) : 'sonst-fzg', { text: f ? symText(f) : undefined }, 'width="30" height="30"')}
       <div><b>${esc(x.label)}</b><small>${esc([x.typ, crew(x) ? crew(x) + ' Kräfte' : ''].filter(Boolean).join(' · '))}</small>
       ${x.tools?.length ? `<span class="fc-tools">${x.tools.filter(k => TOOLS[k]).map(k => `<span class="tool-tag">${TOOLS[k]}</span>`).join('')}</span>` : ''}
+      ${swOn(x) ? `<button class="btn small sw-btn" data-sw="${esc(x.uid)}">Quittieren</button>` : ''}
       ${j ? `<small class="fc-job">ESt ${String(j.nr).padStart(3, '0')} ${esc(j.title || '')}</small>` : ''}</div></div>`; };
   v.innerHTML = `<div class="page">
     <div class="page-head"><h2>Kräfteübersicht</h2>
