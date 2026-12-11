@@ -202,11 +202,11 @@ export function funkKey(s) {
 }
 // Noch nicht angemeldete Einheit mit gleichem Funkrufnamen (z. B. aus dem Alarmfax)
 export function matchForce(e, name) {
-  const k = funkKey(name); if (!k) return null;
-  const free = (e.forces || []).filter(f => !f.obj && !f.guestKey && !f.person && f.status !== 'ab');
-  const same = free.filter(f => { const fk = funkKey(f.name); return fk && fk.nr === k.nr && (!k.place || !fk.place || fk.place === k.place); });
-  const exact = same.filter(f => k.place && funkKey(f.name).place === k.place);
-  return exact.length === 1 ? exact[0] : same.length === 1 ? same[0] : null;
+  // Nur mit Ortsnamen: „40/1“ allein gibt es in mehreren Orten
+  const k = funkKey(name); if (!k?.place) return null;
+  const same = (e.forces || []).filter(f => { if (f.obj || f.guestKey || f.person || f.status === 'ab') return false;
+    const fk = funkKey(f.name); return fk && fk.nr === k.nr && fk.place === k.place; });
+  return same.length === 1 ? same[0] : null;
 }
 hooks.reconcile = reconcile;
 // Einheiten ohne Zeichen auf der Karte (zum Platzieren auf der Lagekarte)
