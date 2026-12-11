@@ -179,7 +179,34 @@ export function reconcile(e) {
     if (symbolById(o.sym).editableText) { if (oT !== last.t && oT) f.typ = oT; else if ((f.typ || '') !== last.t) o.text = f.typ || ''; }
     f._sync = { n: f.name || '', t: f.typ || '' };
   }
-  for (const o of e.map.objects) if (!linked.has(o.id) && isVehicleObj(o)) { const id = forceFromObj(e, o); const f = e.forces.find(x => x.id === id); f._sync = { n: f.name || '', t: f.typ || '' }; }
+  for (const o of e.map.objects) if (!linked.has(o.id) && isVehicleObj(o)) {
+    // Schon gemeldete Einheit (Gast-Anmeldung desselben Tablets oder Alarmfax) übernehmen statt doppelt anzulegen
+    const f0 = (o.veh && e.forces.find(f => !f.obj && f.guestKey === o.veh)) || matchForce(e, o.label || o.text);
+    if (f0) {
+      f0.obj = o.id; f0.sym = o.sym;
+      if (o.label) f0.name = o.label;
+      if (o.text && symbolById(o.sym).editableText) f0.typ = o.text;
+      if (f0.status === 'anfahrt') { f0.status = 'vorort'; f0.ankunft = o.t; }
+      f0._sync = { n: f0.name || '', t: f0.typ || '' };
+      continue;
+    }
+    const id = forceFromObj(e, o); const f = e.forces.find(x => x.id === id); f._sync = { n: f.name || '', t: f.typ || '' };
+  }
+}
+// Funkrufname vergleichbar machen: „ED-T FL Taufkirchen 40/1“ = „Florian Taufkirchen 40/1“ = „Taufkirchen 40 / 1“
+export function funkKey(s) {
+  const m = String(s || '').toLowerCase().match(/([a-zäöüß][a-zäöüß.-]*)?\s*(\d{1,3})\s*\/\s*(\d{1,2})\b/);
+  if (!m) return null;
+  const place = (m[1] || '').replace(/[.-]+$/, '');
+  return { place: ['fl', 'florian', 'flo', 'rk', 'rotkreuz'].includes(place) ? '' : place, nr: `${+m[2]}/${+m[3]}` };
+}
+// Noch nicht angemeldete Einheit mit gleichem Funkrufnamen (z. B. aus dem Alarmfax)
+export function matchForce(e, name) {
+  const k = funkKey(name); if (!k) return null;
+  const free = (e.forces || []).filter(f => !f.obj && !f.guestKey && !f.person && f.status !== 'ab');
+  const same = free.filter(f => { const fk = funkKey(f.name); return fk && fk.nr === k.nr && (!k.place || !fk.place || fk.place === k.place); });
+  const exact = same.filter(f => k.place && funkKey(f.name).place === k.place);
+  return exact.length === 1 ? exact[0] : same.length === 1 ? same[0] : null;
 }
 hooks.reconcile = reconcile;
 // Einheiten ohne Zeichen auf der Karte (zum Platzieren auf der Lagekarte)

@@ -8,7 +8,7 @@ import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
 import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
-import { TYPES } from './kraefte.js';
+import { TYPES, matchForce } from './kraefte.js';
 import * as E2E from './e2e.js';
 import { showQR, scanQR } from './qr.js';
 
@@ -189,6 +189,10 @@ function addGuestForce() {
   if (U()?.role !== 'guest' || !g?.label || !S.e) return;
   if ((S.e.forces || []).some(f => f.guestKey === g.key)) return;
   const d = g.kind === 'person' ? [1, 0, 0, 0] : TYPES[g.typ] || [0, 1, 2, 0];
+  const f0 = g.kind !== 'person' && matchForce(S.e, g.label);
+  if (f0) return commit(e => { const f = e.forces.find(x => x.id === f0.id); if (!f) return;
+    Object.assign(f, { guestKey: g.key, name: g.label, ...(g.typ ? { typ: g.typ } : {}) });
+    e.log.push({ id: uid(), t: Date.now(), text: `Gast eingebucht: ${g.label}${g.typ ? ' (' + g.typ + ')' : ''} – alarmierte Einheit übernommen` }); });
   commit(e => { e.forces ||= []; e.forces.push({ id: uid(), t: Date.now(), typ: g.typ || '', name: g.label, org: 'fw', staerke: d.slice(0, 3), pa: d[3], status: 'anfahrt', sec: null, funk: '', auftrag: '', guestKey: g.key, ...(g.kind === 'person' ? { person: true, sym: 'fw-fk' } : {}) });
     e.log.push({ id: uid(), t: Date.now(), text: `Gast eingebucht: ${g.label}${g.typ ? ' (' + g.typ + ')' : ''}` }); });
 }
