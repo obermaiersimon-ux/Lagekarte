@@ -85,7 +85,13 @@ let A = null;   // { room, chIn, chGps, veh: Map, lastU, timer }
 let hooks = { isHost: () => false, readFax: null, approve: null, pending: () => 0 };
 export function initAfs(h) { hooks = { ...hooks, ...h }; }
 const redraw = () => window.dispatchEvent(new Event('lk:afs'));
-export const vehicles = () => A ? [...A.veh.values()] : [];
+// Angemeldete Fahrzeuge, nach Status sortiert (1, 2, 3, 4), dann Name
+export const fmsOf = v => FMS[v?.fms] ? +v.fms : 1;
+export const vehicles = () => A ? [...A.veh.values()].sort((a, b) => fmsOf(a) - fmsOf(b) || String(a.label).localeCompare(String(b.label), 'de')) : [];
+export const vehOf = vuid => A?.veh.get(vuid) || null;
+// Einsatzaufträge nur an Fahrzeuge auf Status 1 oder 2
+export const canTake = v => fmsOf(v) <= 2;
+const vehOpt = (v, j) => { const ok = canTake(v) || v.uid === j.veh; return `<option value="${esc(v.uid)}" ${v.uid === j.veh ? 'selected' : ''} ${ok ? '' : 'disabled'}>${fmsOf(v)} · ${esc(v.label)}${v.typ ? ' · ' + esc(v.typ) : ''}${ok ? busy(v.uid, j.id) ? ' (hat Auftrag)' : '' : ' – nicht verfügbar'}</option>`; };
 export const afsOn = (e = S.e) => !!e?.afs;
 
 export async function startAfs(e) {
@@ -128,7 +134,6 @@ async function pullAfs(full = false) {
     for (const r of vRows) { const old = A.veh.get(r.data.uid);
       if (old && r.data.fms && old.fms !== r.data.fms) chg.push({ t: r.data.fmsT || Date.now(), text: `${r.data.label}: Status ${r.data.fms} – ${FMS[r.data.fms]?.name || ''}` });
       seen.add(r.data.uid); A.veh.set(r.data.uid, { ...r.data, pos: old?.pos || null }); }
-    if (chg.length) signal.info();
     if (chg.length && hooks.isHost() && S.e?.afs) commit(e => { for (const c of chg) e.log.push({ id: uid(), ...c }); });
     for (const id of [...A.veh.keys()]) if (!seen.has(id)) A.veh.delete(id);
     for (const r of rows) A.lastU = Math.max(A.lastU, r.u);
@@ -211,7 +216,8 @@ export function jobDlg(j0 = null, geocode = null) {
     <label>Adresse<input class="input" name="adr" value="${esc(j.adr || '')}" placeholder="Straße Hausnummer, Ort" autocomplete="off"></label>
     <label>Hinweis an das Fahrzeug<textarea class="input" name="hint" rows="2" placeholder="z. B. Anrufer wartet vor Ort, Tel. über AFS">${esc(j.hint || '')}</textarea></label>
     <div class="lv-pick"><span class="lv-pick-t">Priorität</span><div class="seg-row prio-pick">${[1, 2, 3].map(p => `<label class="seg-btn${prioOf(j) === p ? ' on' : ''}" style="--pc:${PRIO[p].c}"><input type="radio" name="prio" value="${p}" ${prioOf(j) === p ? 'checked' : ''}>${PRIO[p].name}</label>`).join('')}</div></div>
-    <label>Fahrzeug<select class="input" name="veh"><option value="">– noch nicht zuweisen –</option>${vs.map(v => `<option value="${esc(v.uid)}" ${v.uid === j.veh ? 'selected' : ''}>${esc(v.label)}${v.typ ? ' · ' + esc(v.typ) : ''}${busy(v.uid, j.id) ? ' (hat Auftrag)' : ''}</option>`).join('')}</select></label>`;
+    <label>Fahrzeug<select class="input" name="veh"><option value="">– noch nicht zuweisen –</option>${vs.map(v => vehOpt(v, j)).join('')}</select></label>
+    <div class="hint">Aufträge gehen nur an Fahrzeuge auf Status 1 oder 2.</div>`;
   let faxNr = j.lnr || '';
   body.addEventListener('change', ev => { if (ev.target.name === 'prio') body.querySelectorAll('.prio-pick .seg-btn').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); });
   body.querySelectorAll('[data-fax]').forEach(inp => inp.addEventListener('change', async ev => {
@@ -240,6 +246,7 @@ export function jobDlg(j0 = null, geocode = null) {
       const f = new FormData(body), title = f.get('title').trim(), adr = f.get('adr').trim(), veh = f.get('veh') || null;
       if (!title && !adr) { toast('Bitte Stichwort oder Adresse eintragen', 3000); return false; }
       const v = vs.find(x => x.uid === veh);
+      if (v && veh !== (j.veh || null) && !canTake(v)) { toast(`${v.label} ist auf Status ${fmsOf(v)} – Aufträge nur an Fahrzeuge auf Status 1 oder 2`, 4500); return false; }
       let id = j.id, nr = j.nr;
       commit(e => {
         e.jobs ||= [];
@@ -268,6 +275,7 @@ export function jobDlg(j0 = null, geocode = null) {
 }
 export function assign(jobId, vehUid) {
   const v = vehicles().find(x => x.uid === vehUid);
+  if (v && !canTake(v) && S.e.jobs.find(y => y.id === jobId)?.veh !== vehUid) { toast(`${v.label} ist auf Status ${fmsOf(v)} – Aufträge nur an Fahrzeuge auf Status 1 oder 2`, 4500); redraw(); return; }
   commit(e => {
     const x = e.jobs.find(y => y.id === jobId); if (!x) return;
     x.veh = vehUid || null; x.vehName = v?.label || ''; x.gf = v?.gf || '';
@@ -305,7 +313,7 @@ export function renderAfs() {
     <div class="afs-cols"><div class="afs-jobs">${jobs.map(j => `<div class="afs-job ${j.status}" data-job="${j.id}" style="--c:${STATUS[j.status].c}">
         <div class="afs-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b>${prioTag(j)}<span class="afs-st">${STATUS[j.status].name}</span></div>
         <div class="afs-adr">${esc(j.adr || '')}${j.ll ? '' : j.adr ? ' <small class="warn">(Adresse nicht gefunden)</small>' : ''}</div>
-        <div class="afs-jf"><select class="input small" data-assign>${j.status === 'erledigt' ? `<option>${esc(j.vehName || '–')}</option>` : `<option value="">– Fahrzeug –</option>${vs.map(v => `<option value="${esc(v.uid)}" ${v.uid === j.veh ? 'selected' : ''}>${esc(v.label)}${busy(v.uid, j.id) ? ' •' : ''}</option>`).join('')}${j.veh && !vs.some(v => v.uid === j.veh) ? `<option value="${esc(j.veh)}" selected>${esc(j.vehName)} (abgemeldet)</option>` : ''}`}</select>
+        <div class="afs-jf"><select class="input small" data-assign>${j.status === 'erledigt' ? `<option>${esc(j.vehName || '–')}</option>` : `<option value="">– Fahrzeug –</option>${vs.map(v => vehOpt(v, j)).join('')}${j.veh && !vs.some(v => v.uid === j.veh) ? `<option value="${esc(j.veh)}" selected>${esc(j.vehName)} (abgemeldet)</option>` : ''}`}</select>
           <small>${j.ts?.zugewiesen ? 'zugew. ' + hhmm(j.ts.zugewiesen) : 'eingegangen ' + hhmm(j.t)}${j.ts?.vorort ? ' · vor Ort ' + hhmm(j.ts.vorort) : ''}${j.ts?.erledigt ? ' · erledigt ' + hhmm(j.ts.erledigt) : ''}</small>
           ${j.report ? `<button class="btn small" data-rep="${j.id}">Bericht${j.report.photos?.length ? ` · ${j.report.photos.length} 📷` : ''}</button>` : ''}</div></div>`).join('') || '<div class="hint">Noch keine Einsatzstellen. Mit „+ Einsatzstelle“ anlegen (auch per Fax-Foto).</div>'}</div>
       <aside class="afs-veh"><h4 class="sub">Fahrzeuge (${vs.length})</h4>${vs.map(v => { const j = (e.jobs || []).find(x => x.veh === v.uid && ['zugewiesen', 'uebernommen', 'vorort'].includes(x.status));
@@ -540,7 +548,6 @@ export const signal = {
   job: () => { tones([[880, 0, 0.25], [660, 0.3, 0.25], [880, 0.6, 0.25], [660, 0.9, 0.25]]); try { navigator.vibrate?.([300, 150, 300]); } catch {} },
   ok: () => tones([[1200, 0, 0.09], [1600, 0.12, 0.12]]),       // Quittung: Status bei der AFS angekommen
   err: () => { tones([[300, 0, 0.22], [300, 0.3, 0.22]]); try { navigator.vibrate?.([200, 100, 200]); } catch {} },
-  info: () => tones([[1000, 0, 0.08], [1300, 0.1, 0.1]], 0.25),  // AFS: Status eines Fahrzeugs eingegangen
 };
 function popJob(j) {
   if (!j || !V) return;

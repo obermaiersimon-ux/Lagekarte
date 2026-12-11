@@ -1,6 +1,7 @@
 // Kräfteübersicht und Funkskizze / Einsatzabschnitte
 // Daten im Einsatz: e.forces (Einheiten), e.sections (Einsatzabschnitte), e.el (Einsatzleitung)
 import { S, commit, hooks } from './state.js';
+import { FMS, fmsOf, vehOf } from './afs.js';
 import { SYMBOLS, symbolById, symbolSVG } from './symbols.js';
 import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload, safeName, fmtTime, fmtDateTime, toLocalInput, loadImage, svgDataUrl } from './util.js';
 
@@ -63,7 +64,11 @@ export function renderForces() {
     });
   }
   const e = E(), t = totals(e), open = unlinkedVehicles().length;
-  const list = (e.forces || []).slice().sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || (a.ankunft || a.t) - (b.ankunft || b.t));
+  // AFS-Lage: angemeldete Fahrzeuge zuerst, nach Funkstatus 1–4 sortiert
+  const fv = f => e.afs && f.afsUid ? vehOf(f.afsUid) : null;
+  const fk = f => { const v = fv(f); return v ? fmsOf(v) : 9; };
+  const list = (e.forces || []).slice().sort((a, b) => fk(a) - fk(b) || ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || (a.ankunft || a.t) - (b.ankunft || b.t));
+  const fmsCnt = {}; for (const f of list) { const v = fv(f); if (v) fmsCnt[fmsOf(v)] = (fmsCnt[fmsOf(v)] || 0) + 1; }
   v.innerHTML = `<div class="page">
     <div class="page-head"><h2>Kräfteübersicht</h2>
       <div class="row"><button class="btn" data-a="csv">Liste exportieren</button><button class="btn" data-a="import">Von der Karte übernehmen${open ? ` <span class="badge">${open}</span>` : ''}</button><button class="btn primary" data-a="add">+ Einheit</button></div></div>
@@ -73,8 +78,9 @@ export function renderForces() {
       <div class="kpi"><span>Einheiten</span><b>${t.n}</b><small>vor Ort</small></div>
       <div class="kpi stat">${ORDER.map(k => `<span class="st-dot" style="--c:${STATUS[k].color}">${STATUS[k].name} <b>${t.by[k] || 0}</b></span>`).join('')}</div>
     </div>
-    ${list.length ? `<div class="tbl-wrap"><table class="ftable"><thead><tr><th>Status</th><th>Einheit</th><th>Stärke</th><th>PA</th><th>Abschnitt</th><th>Ankunft</th><th>Auftrag</th></tr></thead><tbody>
-      ${list.map(f => `<tr data-force="${f.id}" class="${f.status === 'ab' ? 'gone' : ''}">
+    ${e.afs ? `<div class="fms-sum"><b>Fahrzeugstatus</b>${Object.keys(FMS).map(n => `<span class="fms-tag" style="--c:${FMS[n].c};--on:${FMS[n].on || '#fff'}"><b>${n}</b>${FMS[n].name}: ${fmsCnt[n] || 0}</span>`).join('')}</div>` : ''}
+    ${list.length ? `<div class="tbl-wrap"><table class="ftable"><thead><tr>${e.afs ? '<th>Funk</th>' : ''}<th>Status</th><th>Einheit</th><th>Stärke</th><th>PA</th><th>Abschnitt</th><th>Ankunft</th><th>Auftrag</th></tr></thead><tbody>
+      ${list.map(f => `<tr data-force="${f.id}" class="${f.status === 'ab' ? 'gone' : ''}">${e.afs ? `<td>${(v => v ? `<span class="fms-tag sm" style="--c:${FMS[fmsOf(v)].c};--on:${FMS[fmsOf(v)].on || '#fff'}"><b>${fmsOf(v)}</b>${FMS[fmsOf(v)].name}</span>` : '')(fv(f))}</td>` : ''}
         <td><button class="st-chip" data-status="${f.id}" style="--c:${STATUS[f.status]?.color || '#888'}">${STATUS[f.status]?.name || f.status}</button></td>
         <td class="unit">${symbolSVG(forceSym(f), { text: symText(f) }, 'width="34" height="34"')}<div><b>${esc(f.name || f.typ || 'Einheit')}</b><small>${esc([f.name ? f.typ : '', ORGS[f.org] && f.org !== 'fw' ? ORGS[f.org] : '', f.funk, f.vehKey || f.guestKey ? '📱 Tablet an Bord' : ''].filter(Boolean).join(' · '))}</small></div></td>
         <td class="num">${stText((f.staerke || [0, 0, 0]).map(x => +x || 0))}</td><td class="num">${+f.pa || ''}</td>
