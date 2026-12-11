@@ -1,7 +1,7 @@
 // Kräfteübersicht und Funkskizze / Einsatzabschnitte
 // Daten im Einsatz: e.forces (Einheiten), e.sections (Einsatzabschnitte), e.el (Einsatzleitung)
 import { S, commit, hooks } from './state.js';
-import { FMS, fmsOf, vehOf } from './afs.js';
+import { FMS, fmsOf, vehOf, vehicles as afsVehicles, dispFms, TOOLS } from './afs.js';
 import { SYMBOLS, symbolById, symbolSVG } from './symbols.js';
 import { $, uid, esc, sheet, toast, confirmDlg, shareOrDownload, safeName, fmtTime, fmtDateTime, toLocalInput, loadImage, svgDataUrl } from './util.js';
 
@@ -64,6 +64,7 @@ export function renderForces() {
     });
   }
   const e = E(), t = totals(e), open = unlinkedVehicles().length;
+  if (e.afs) return renderAfsForces(v, e);
   // AFS-Lage: angemeldete Fahrzeuge zuerst, nach Funkstatus 1–4 sortiert
   const fv = f => e.afs && f.afsUid ? vehOf(f.afsUid) : null;
   const fk = f => { const v = fv(f); return v ? fmsOf(v) : 9; };
@@ -88,6 +89,36 @@ export function renderForces() {
         <td class="num">${f.ankunft ? fmtTime(f.ankunft) : ''}</td><td>${esc(f.auftrag || '')}</td></tr>`).join('')}
     </tbody></table></div>` : `<div class="empty-state"><p>Noch keine Einheiten erfasst.</p><p class="hint">Mit „+ Einheit“ anlegen oder Fahrzeuge, die schon auf der Lagekarte stehen, mit „Von der Karte übernehmen“ eintragen.</p></div>`}
     <p class="hint">Stärke zählt nur Einheiten am Einsatzort, im Einsatz oder in Bereitstellung. Statuswechsel werden mit Uhrzeit im Einsatzverlauf vermerkt.</p>
+  </div>`;
+}
+
+// AFS-Lage: Fahrzeuge in 6 Spalten nach Funkstatus, Gesamtzahl der Einsatzkräfte (z. B. für die Verpflegung), Gerät
+function renderAfsForces(v, e) {
+  const vs = afsVehicles(), fBy = new Map((e.forces || []).filter(f => f.afsUid).map(f => [f.afsUid, f]));
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const crew = x => +x.staerke || sum((fBy.get(x.uid)?.staerke || []).map(z => +z || 0));
+  const other = (e.forces || []).filter(f => !f.afsUid || !vs.some(x => x.uid === f.afsUid)).filter(f => f.status !== 'ab');
+  const otherCrew = sum(other.map(f => sum((f.staerke || []).map(z => +z || 0))));
+  const total = sum(vs.map(crew)) + otherCrew, avail = vs.filter(x => dispFms(x) <= 2);
+  const job = x => (e.jobs || []).find(j => j.veh === x.uid && ['zugewiesen', 'uebernommen', 'vorort'].includes(j.status));
+  const tool = k => vs.filter(x => (x.tools || []).includes(k));
+  const card = x => { const f = fBy.get(x.uid), j = job(x);
+    return `<div class="fc-card" ${f ? `data-force="${f.id}"` : ''}>${symbolSVG(f ? forceSym(f) : 'sonst-fzg', { text: f ? symText(f) : undefined }, 'width="30" height="30"')}
+      <div><b>${esc(x.label)}</b><small>${esc([x.typ, crew(x) ? crew(x) + ' Kräfte' : ''].filter(Boolean).join(' · '))}</small>
+      ${x.tools?.length ? `<span class="fc-tools">${x.tools.filter(k => TOOLS[k]).map(k => `<span class="tool-tag">${TOOLS[k]}</span>`).join('')}</span>` : ''}
+      ${j ? `<small class="fc-job">ESt ${String(j.nr).padStart(3, '0')} ${esc(j.title || '')}</small>` : ''}</div></div>`; };
+  v.innerHTML = `<div class="page">
+    <div class="page-head"><h2>Kräfteübersicht</h2>
+      <div class="row"><button class="btn" data-a="csv">Liste exportieren</button><button class="btn primary" data-a="add">+ Einheit</button></div></div>
+    <div class="kpis">
+      <div class="kpi big"><span>Einsatzkräfte gesamt</span><b>${total}</b><small>alle angemeldeten Fahrzeuge${otherCrew ? ' + weitere Einheiten' : ''}, z. B. für die Verpflegung</small></div>
+      <div class="kpi"><span>Fahrzeuge</span><b>${vs.length}</b><small>davon ${avail.length} verfügbar (Status 1/2)</small></div>
+      ${Object.entries(TOOLS).map(([k, n]) => `<div class="kpi"><span>${n}</span><b>${tool(k).length}</b><small>${tool(k).filter(x => dispFms(x) <= 2).length} verfügbar</small></div>`).join('')}
+    </div>
+    <div class="fc-cols">${Object.keys(FMS).map(n => { const list = vs.filter(x => dispFms(x) === +n);
+      return `<div class="fc-col" style="--c:${FMS[n].c};--on:${FMS[n].on || '#fff'}"><div class="fc-head"><b>${n}</b><span>${FMS[n].name}</span><i>${list.length}</i></div>${list.map(card).join('') || '<div class="fc-empty">–</div>'}</div>`; }).join('')}</div>
+    ${other.length ? `<h4 class="sub">Weitere Einheiten (ohne Tablet)</h4><div class="fc-other">${other.map(f => `<div class="fc-card" data-force="${f.id}">${symbolSVG(forceSym(f), { text: symText(f) }, 'width="30" height="30"')}<div><b>${esc(f.name || f.typ || 'Einheit')}</b><small>${esc([f.name ? f.typ : '', sum((f.staerke || []).map(z => +z || 0)) + ' Kräfte', STATUS[f.status]?.name].filter(Boolean).join(' · '))}</small></div></div>`).join('')}</div>` : ''}
+    <p class="hint">Den Status setzen die Fahrzeuge selbst über ihre Statustasten. Mannstärke und Gerät geben sie bei der Anmeldung an. Fahrzeug antippen zum Bearbeiten.</p>
   </div>`;
 }
 

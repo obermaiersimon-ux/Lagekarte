@@ -697,3 +697,26 @@ body[data-screen=afsveh] #afsVeh { display: flex; }
 .fms-tag.sm { font-size: 12px; padding: 2px 8px 2px 3px; align-self: flex-start; margin: 3px 0; }
 .fms-n { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: var(--c); color: var(--on, #fff); font-style: normal; font-weight: 800; font-size: 12px; align-items: center; justify-content: center; }
 .fms-sum { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; } .fms-sum > b { margin-right: 4px; }
+/* AFS: Status 5 blinkt bis zur Quittung, Werkzeuge, Kräfte in 6 Spalten */
+.av-fms { grid-template-columns: repeat(6, 1fr); }
+@media (max-width: 699px) { .av-fms { grid-template-columns: repeat(3, 1fr); } .av-fms button { min-height: 64px; } }
+.av-fms button.blink { animation: swblink 1s steps(2, start) infinite; }
+@keyframes swblink { to { background: #fff; color: var(--c); } }
+.tool-tag { display: inline-block; background: #eef1f6; color: #1b3360; border: 1px solid #c9d2e3; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; margin: 2px 4px 0 0; }
+.tool-pick { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.av-tools { margin: 4px 0; font-size: 13px; font-weight: 700; }
+.av-crew { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; color: var(--muted); margin: 6px 0; }
+.sw-pop { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; font-size: 15px; }
+.sw-name { font-size: 26px; font-weight: 800; }
+.sw-alert .sheet { border-top: 8px solid #0a84ff; }
+.fc-cols { display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 8px; overflow-x: auto; margin-bottom: 14px; }
+.fc-col { background: #fff; border-radius: 12px; border-top: 6px solid var(--c); padding: 8px; min-height: 120px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.fc-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+.fc-head b { background: var(--c); color: var(--on, #fff); border-radius: 50%; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.fc-head span { flex: 1; line-height: 1.15; }
+.fc-head i { font-style: normal; background: #eef1f6; border-radius: 10px; padding: 0 8px; }
+.fc-card { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid #e3e6eb; border-radius: 10px; margin-bottom: 6px; background: #fafbfc; cursor: pointer; }
+.fc-card b { display: block; font-size: 14px; } .fc-card small { display: block; color: var(--muted); font-size: 12px; }
+.fc-card .fc-job { color: #1b3360; font-weight: 700; }
+.fc-empty { color: var(--muted); text-align: center; padding: 14px 0; }
+.fc-other { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
