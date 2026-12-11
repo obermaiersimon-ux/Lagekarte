@@ -23,6 +23,10 @@ export const STATUS = {
   vorort: { name: 'an Einsatzstelle', c: '#5b21b6' },
   erledigt: { name: 'erledigt', c: '#34c759' },
 };
+// Priorität: 1 Sofort (rot), 2 Dringend (orange), 3 Normal (grün); alt: 'dringend' = 2
+export const PRIO = { 1: { name: 'Sofort', c: '#c8102e' }, 2: { name: 'Dringend', c: '#f08c00' }, 3: { name: 'Normal', c: '#2e9e4f' } };
+export const prioOf = j => j?.prio === 'dringend' ? 2 : PRIO[+j?.prio] ? +j.prio : 3;
+const prioTag = j => { const p = prioOf(j); return `<span class="prio-tag p${p}" style="--pc:${PRIO[p].c}">${PRIO[p].name}</span>`; };
 const MASS = ['Erkundung ohne Befund', 'Baum/Äste beseitigt', 'Wasser abgepumpt', 'Keller ausgepumpt', 'Sandsäcke verbaut', 'Straße gesperrt', 'Verkehrsabsicherung',
   'Dach/Gebäude gesichert', 'Gefahrenstelle abgesperrt', 'Ölspur abgestreut', 'Personen betreut', 'Übergabe an Bauhof/Gemeinde', 'Nachforderung nötig'];
 const GPS_MOVE = 50, GPS_MAX = 60e3;     // senden bei > 50 m Bewegung oder spätestens jede Minute
@@ -187,7 +191,7 @@ export async function beforeEnd(room) {
 // ---------------------------------------------------------------- Einsatzstellen anlegen / zuweisen
 async function sendJob(j) {
   if (!A) return;
-  await putRows(XR(A.room), [{ id: 'a:' + j.id, data: { id: j.id, nr: j.nr, title: j.title, adr: j.adr, ll: j.ll || null, prio: j.prio || '', hint: j.hint || '', veh: j.veh || null, t: Date.now() } }]);
+  await putRows(XR(A.room), [{ id: 'a:' + j.id, data: { id: j.id, nr: j.nr, title: j.title, adr: j.adr, ll: j.ll || null, prio: prioOf(j), hint: j.hint || '', veh: j.veh || null, t: Date.now() } }]);
   notify(`lk:${A.room}:x`, { type: 'job' });
 }
 export function jobDlg(j0 = null, geocode = null) {
@@ -199,9 +203,10 @@ export function jobDlg(j0 = null, geocode = null) {
     <label>Stichwort / Meldebild<input class="input" name="title" value="${esc(j.title || '')}" placeholder="z. B. THL Baum auf Straße" autocomplete="off"></label>
     <label>Adresse<input class="input" name="adr" value="${esc(j.adr || '')}" placeholder="Straße Hausnummer, Ort" autocomplete="off"></label>
     <label>Hinweis an das Fahrzeug<textarea class="input" name="hint" rows="2" placeholder="z. B. Anrufer wartet vor Ort, Tel. über AFS">${esc(j.hint || '')}</textarea></label>
-    <div class="row wrap"><label class="check"><input type="checkbox" name="prio" ${j.prio ? 'checked' : ''}> Dringend</label></div>
+    <div class="lv-pick"><span class="lv-pick-t">Priorität</span><div class="seg-row prio-pick">${[1, 2, 3].map(p => `<label class="seg-btn${prioOf(j) === p ? ' on' : ''}" style="--pc:${PRIO[p].c}"><input type="radio" name="prio" value="${p}" ${prioOf(j) === p ? 'checked' : ''}>${PRIO[p].name}</label>`).join('')}</div></div>
     <label>Fahrzeug<select class="input" name="veh"><option value="">– noch nicht zuweisen –</option>${vs.map(v => `<option value="${esc(v.uid)}" ${v.uid === j.veh ? 'selected' : ''}>${esc(v.label)}${v.typ ? ' · ' + esc(v.typ) : ''}${busy(v.uid, j.id) ? ' (hat Auftrag)' : ''}</option>`).join('')}</select></label>`;
   let faxNr = j.lnr || '';
+  body.addEventListener('change', ev => { if (ev.target.name === 'prio') body.querySelectorAll('.prio-pick .seg-btn').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); });
   body.querySelectorAll('[data-fax]').forEach(inp => inp.addEventListener('change', async ev => {
     const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
     const st = body.querySelector('.fax-st'); st.textContent = 'Fax wird gelesen…';
@@ -239,7 +244,7 @@ export function jobDlg(j0 = null, geocode = null) {
           e.log.push({ id: uid(), t: Date.now(), text: `ESt ${nr3(nr)} angelegt: ${[title, adr].filter(Boolean).join(' – ')}` });
         }
         const adrChanged = x.adr !== adr;
-        Object.assign(x, { title, adr, hint: f.get('hint').trim(), prio: f.get('prio') ? 'dringend' : '', lnr: faxNr || x.lnr || '' });
+        Object.assign(x, { title, adr, hint: f.get('hint').trim(), prio: +f.get('prio') || 3, lnr: faxNr || x.lnr || '' });
         if (adrChanged && !j.ll) x.ll = null;
         if (veh !== (x.veh || null)) {
           x.veh = veh; x.vehName = v ? v.label : ''; x.gf = v?.gf || '';
@@ -281,7 +286,7 @@ export async function kick(v) {
 // ---------------------------------------------------------------- AFS-Ansicht
 export function renderAfs() {
   const el = $('#afsView'); const e = S.e; if (!el || !e?.afs) return;
-  const jobs = (e.jobs || []).slice().sort((a, b) => (a.status === 'erledigt') - (b.status === 'erledigt') || (b.prio ? 1 : 0) - (a.prio ? 1 : 0) || a.nr - b.nr);
+  const jobs = (e.jobs || []).slice().sort((a, b) => (a.status === 'erledigt') - (b.status === 'erledigt') || prioOf(a) - prioOf(b) || a.nr - b.nr);
   const vs = vehicles(), pend = hooks.pending();
   const cnt = k => jobs.filter(j => j.status === k).length;
   const age = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'gerade' : `vor ${m} min`; };
@@ -291,14 +296,14 @@ export function renderAfs() {
       <span class="afs-sum">${Object.keys(STATUS).map(k => `<span class="st-dot" style="--c:${STATUS[k].c}"></span>${cnt(k)} ${STATUS[k].name}`).join(' · ')}</span>
       <span class="spacer"></span><button class="btn" data-afs="csv">Liste Landkreis (CSV)</button><button class="btn" data-afs="print">Berichte (PDF)</button></div>
     <div class="afs-cols"><div class="afs-jobs">${jobs.map(j => `<div class="afs-job ${j.status}" data-job="${j.id}" style="--c:${STATUS[j.status].c}">
-        <div class="afs-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b>${j.prio ? '<span class="prio-tag">dringend</span>' : ''}<span class="afs-st">${STATUS[j.status].name}</span></div>
+        <div class="afs-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b>${prioTag(j)}<span class="afs-st">${STATUS[j.status].name}</span></div>
         <div class="afs-adr">${esc(j.adr || '')}${j.ll ? '' : j.adr ? ' <small class="warn">(Adresse nicht gefunden)</small>' : ''}</div>
         <div class="afs-jf"><select class="input small" data-assign>${j.status === 'erledigt' ? `<option>${esc(j.vehName || '–')}</option>` : `<option value="">– Fahrzeug –</option>${vs.map(v => `<option value="${esc(v.uid)}" ${v.uid === j.veh ? 'selected' : ''}>${esc(v.label)}${busy(v.uid, j.id) ? ' •' : ''}</option>`).join('')}${j.veh && !vs.some(v => v.uid === j.veh) ? `<option value="${esc(j.veh)}" selected>${esc(j.vehName)} (abgemeldet)</option>` : ''}`}</select>
           <small>${j.ts?.zugewiesen ? 'zugew. ' + hhmm(j.ts.zugewiesen) : 'eingegangen ' + hhmm(j.t)}${j.ts?.vorort ? ' · vor Ort ' + hhmm(j.ts.vorort) : ''}${j.ts?.erledigt ? ' · erledigt ' + hhmm(j.ts.erledigt) : ''}</small>
           ${j.report ? `<button class="btn small" data-rep="${j.id}">Bericht${j.report.photos?.length ? ` · ${j.report.photos.length} 📷` : ''}</button>` : ''}</div></div>`).join('') || '<div class="hint">Noch keine Einsatzstellen. Mit „+ Einsatzstelle“ anlegen (auch per Fax-Foto).</div>'}</div>
       <aside class="afs-veh"><h4 class="sub">Fahrzeuge (${vs.length})</h4>${vs.map(v => { const j = (e.jobs || []).find(x => x.veh === v.uid && ['zugewiesen', 'uebernommen', 'vorort'].includes(x.status));
         return `<div class="afs-v ${j ? 'busy' : 'free'}"><div><b>${esc(v.label)}</b><small>${esc([v.typ, v.gf ? 'GF ' + v.gf : ''].filter(Boolean).join(' · '))}</small>
-          <small>${j ? `ESt ${nr3(j.nr)} – ${STATUS[j.status].name}` : 'frei'} · ${v.pos ? '📍 ' + age(v.pos.t) : 'kein Standort'}</small></div><button class="btn small" data-kick="${esc(v.uid)}">Ausbuchen</button></div>`; }).join('') || '<div class="hint">Noch kein Fahrzeug angemeldet. Fahrzeuge treten mit dem Gast-Link (QR-Code unter „Einheit“) bei und melden sich als Fahrzeug mit Gruppenführer an.</div>'}</aside></div></div>`;
+          <span class="av-stat sm" style="--c:${j ? STATUS[j.status].c : '#2e9e4f'}">${j ? `ESt ${nr3(j.nr)} · ${STATUS[j.status].name}` : 'frei'}</span><small>${v.pos ? '📍 ' + age(v.pos.t) : 'kein Standort'}</small></div><button class="btn small" data-kick="${esc(v.uid)}">Ausbuchen</button></div>`; }).join('') || '<div class="hint">Noch kein Fahrzeug angemeldet. Fahrzeuge treten mit dem Gast-Link (QR-Code unter „Einheit“) bei und melden sich als Fahrzeug mit Gruppenführer an.</div>'}</aside></div></div>`;
 }
 export function wireAfs(geocode) {
   const el = $('#afsView'); if (!el || el._wired) return; el._wired = true;
@@ -367,7 +372,7 @@ export function drawAfs(L, layer) {
   const e = S.e; if (!e?.afs) return;
   for (const j of e.jobs || []) {
     if (!j.ll) continue;
-    const ic = L.divIcon({ className: 'afs-pin', html: `<span style="--c:${STATUS[j.status].c}">${nr3(j.nr)}</span>`, iconSize: [40, 24], iconAnchor: [20, 12] });
+    const ic = L.divIcon({ className: 'afs-pin', html: `<span class="p${prioOf(j)}" style="--c:${STATUS[j.status].c};--pc:${PRIO[prioOf(j)].c}">${nr3(j.nr)}</span>`, iconSize: [40, 24], iconAnchor: [20, 12] });
     L.marker(j.ll, { icon: ic, pane: 'hyd' }).bindPopup(`<b>ESt ${nr3(j.nr)}</b> ${esc(j.title)}<br>${esc(j.adr)}<br>${STATUS[j.status].name}${j.vehName ? ' · ' + esc(j.vehName) : ''}`).addTo(layer);
   }
   for (const v of vehicles()) {
@@ -384,7 +389,7 @@ export const vehicleActive = () => !!V;
 export async function openVehicle({ room, title, as, myUid, onEnd, onWork }) {
   if (V?.room === room) return showVeh();
   stopVehicle();
-  V = { room, title, as, myUid, onEnd, onWork, jobs: new Map(), reg: null, pos: null, sent: null, sentT: 0 };
+  V = { room, title, as, myUid, onEnd, onWork, jobs: new Map(), done: new Set(), maps: [], reg: null, pos: null, sent: null, sentT: 0 };
   document.body.dataset.screen = 'afsveh';
   renderVeh('Verbinde mit der AFS…');
   try { await client(); } catch (err) { renderVeh('Keine Verbindung: ' + err.message); return; }
@@ -417,12 +422,15 @@ async function pullVeh() {
     if (!V) return;
     const me = rows.find(r => r.id === 'v:' + V.myUid);
     if (V.reg && !me) return ended('Dieses Fahrzeug wurde aus der Lage ausgebucht.');
-    const mine = rows.filter(r => r.id.startsWith('a:') && r.data.veh === V.myUid).map(r => r.data);
+    // Aufträge mit Kurzbericht sind für das Fahrzeug erledigt und verschwinden (auch nach Neuladen)
+    const { data: reps } = await sb.from('lk_items').select('id').eq('room', XR(V.room)).like('id', 'r:%');
+    for (const r of reps || []) V.done.add(r.id.slice(2));
+    const mine = rows.filter(r => r.id.startsWith('a:') && r.data.veh === V.myUid && !V.done.has(r.data.id)).map(r => r.data);
     const fresh = mine.filter(j => !V.jobs.has(j.id));
-    for (const [id, j] of V.jobs) if (!mine.some(m => m.id === id) && !j.sent) V.jobs.delete(id);   // entzogen
+    for (const [id, j] of V.jobs) if (!mine.some(m => m.id === id) && !j.done) V.jobs.delete(id);   // entzogen
     for (const j of mine) V.jobs.set(j.id, { ...V.jobs.get(j.id), ...j });
-    if (fresh.length && V.reg) { toast(`Neuer Auftrag: ${fresh.map(j => nr3(j.nr) + ' ' + j.title).join(', ')}`, 6000); try { navigator.vibrate?.([300, 150, 300]); } catch {} }
     renderVeh();
+    if (fresh.length && V.reg) for (const j of fresh) popJob(V.jobs.get(j.id));
   } catch {}
 }
 function renderVeh(msg = '') {
@@ -448,16 +456,24 @@ function renderVeh(msg = '') {
     el.querySelector('[data-v=work]')?.addEventListener('click', () => { const w = V.onWork; stopVehicle(); w(); });
     return;
   }
-  const jobs = [...V.jobs.values()].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || b.t - a.t);
+  const jobs = [...V.jobs.values()].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || prioOf(a) - prioOf(b) || b.t - a.t);
   const step = j => j.status || 'zugewiesen';
-  el.innerHTML = head + `<div class="av-body">${jobs.map(j => `<div class="av-job ${j.done ? 'done' : ''} ${j.prio ? 'prio' : ''}" data-j="${esc(j.id)}">
-      <div class="av-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b>${j.prio ? '<span class="prio-tag">dringend</span>' : ''}</div>
+  const NEXT = { zugewiesen: ['uebernommen', 'Auftrag übernehmen'], uebernommen: ['vorort', 'An Einsatzstelle eingetroffen'], vorort: ['erledigt', 'Erledigt – Kurzbericht schreiben'] };
+  for (const m of V.maps) try { m.remove(); } catch {}
+  V.maps = [];
+  const cur = jobs.find(j => !j.done);
+  el.innerHTML = head.replace('</header>', `${cur ? `<span class="av-stat" style="--c:${STATUS[step(cur)].c}">${STATUS[step(cur)].name}</span>` : '<span class="av-stat" style="--c:#2e9e4f">frei</span>'}</header>`) + `<div class="av-body">${jobs.map(j => { const st = step(j), p = prioOf(j), nx = NEXT[st];
+    return `<div class="av-job ${j.done ? 'done' : ''}" data-j="${esc(j.id)}" style="--c:${STATUS[st].c};--pc:${PRIO[p].c}">
+      <div class="av-prio p${p}">${p === 1 ? '🚨 ' : ''}Priorität: ${PRIO[p].name}</div>
+      <div class="av-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b></div>
       <div class="av-adr">${esc(j.adr || '')}</div>${j.hint ? `<div class="av-hint">${esc(j.hint)}</div>` : ''}
-      ${j.done ? `<div class="hint">✓ Kurzbericht ${j.sent ? 'übertragen' : 'im Postausgang – wird gesendet, sobald Netz da ist'}</div>` : `
-      <div class="av-btns"><button class="btn big" data-a="nav">🧭 Navigation</button></div>
-      <div class="av-steps">${[['uebernommen', 'Übernommen'], ['vorort', 'An Einsatzstelle'], ['erledigt', 'Erledigt – Kurzbericht']].map(([k, n]) => `<button class="btn ${ORDER.indexOf(step(j)) >= ORDER.indexOf(k) ? 'on' : ''} ${k === 'erledigt' ? 'primary' : ''}" data-st="${k}">${n}</button>`).join('')}</div>`}</div>`).join('')
+      ${j.ll && !j.done ? `<div class="av-map" data-a="nav" data-ll="${j.ll.join(',')}"></div>` : ''}
+      ${j.done ? `<div class="hint">📤 Kurzbericht im Postausgang – wird gesendet, sobald Netz da ist</div>` : `
+      <div class="av-track">${['uebernommen', 'vorort', 'erledigt'].map(k => `<span class="${ORDER.indexOf(st) >= ORDER.indexOf(k) ? 'on' : ''}" style="--c:${STATUS[k].c}">${STATUS[k].name}</span>`).join('')}</div>
+      <div class="av-btns"><button class="btn big av-next" data-st="${nx[0]}" style="--c:${STATUS[nx[0]].c}">${nx[1]}</button><button class="btn big" data-a="nav">🧭 Navigation</button></div>`}</div>`; }).join('')
     || '<div class="av-wait"><b>Bereit – warte auf Auftrag</b><span>Neue Aufträge der AFS erscheinen hier automatisch.</span></div>'}
     <button class="btn av-out" data-a="out">Aus der Lage ausbuchen</button></div>`;
+  for (const d of $$('.av-map', el)) { const m = miniMap(d, d.dataset.ll.split(',').map(Number)); if (m) V.maps.push(m); }
   el.onclick = async ev => {
     const a = ev.target.closest('[data-a]')?.dataset.a, jb = ev.target.closest('[data-j]'), j = jb && V.jobs.get(jb.dataset.j);
     if (a === 'out') return checkout();
@@ -465,6 +481,41 @@ function renderVeh(msg = '') {
     const st = ev.target.closest('[data-st]')?.dataset.st;
     if (st && j) { if (st === 'erledigt') return reportForm(j); setStatus(j, st); }
   };
+}
+// Kleiner Kartenausschnitt mit dem Einsatzziel (nur Anzeige; Tippen öffnet die Navigation)
+function miniMap(el, ll) {
+  if (!window.L || !ll || ll.some(isNaN)) return null;
+  const m = L.map(el, { zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, attributionControl: true }).setView(ll, 16);
+  m.attributionControl.setPrefix('');
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+  L.circleMarker(ll, { radius: 10, color: '#fff', weight: 3, fillColor: '#c8102e', fillOpacity: 1, interactive: false }).addTo(m);
+  setTimeout(() => m.invalidateSize(), 60);
+  return m;
+}
+// Neuer Auftrag: aufpoppendes Fenster mit Signal, Kartenausschnitt und „Übernehmen“
+function beep() {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.35].forEach(t0 => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ac.destination);
+      g.gain.setValueAtTime(0.25, ac.currentTime + t0); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + t0 + 0.3); o.start(ac.currentTime + t0); o.stop(ac.currentTime + t0 + 0.3); });
+    setTimeout(() => ac.close(), 1200);
+  } catch {}
+  try { navigator.vibrate?.([300, 150, 300]); } catch {}
+}
+function popJob(j) {
+  if (!j || !V) return;
+  beep();
+  const p = prioOf(j);
+  let mm = null;
+  const sh = sheet({ title: 'Neuer Einsatzauftrag', body: `<div class="av-pop" style="--pc:${PRIO[p].c}">
+      <div class="av-prio p${p}">${p === 1 ? '🚨 ' : ''}Priorität: ${PRIO[p].name}</div>
+      <div class="av-jh"><b class="afs-nr">${nr3(j.nr)}</b><b>${esc(j.title || 'Einsatzstelle')}</b></div>
+      <div class="av-adr">${esc(j.adr || '')}</div>${j.hint ? `<div class="av-hint">${esc(j.hint)}</div>` : ''}
+      ${j.ll ? '<div class="av-map big"></div>' : '<div class="hint">Kein Kartenausschnitt (Adresse nicht verortet).</div>'}</div>`,
+    buttons: [{ label: '🧭 Navigation', onClick: () => { navTo(j); } }, { label: 'Auftrag übernehmen', cls: 'primary', onClick: () => { if (V?.jobs.has(j.id) && (j.status || 'zugewiesen') === 'zugewiesen') setStatus(V.jobs.get(j.id), 'uebernommen'); } }] });
+  sh.el.classList.add('av-alert');
+  if (j.ll) setTimeout(() => { mm = miniMap(sh.body.querySelector('.av-map'), j.ll); }, 50);
+  const close = sh.onClose; sh.onClose = () => { try { mm?.remove(); } catch {} close?.(); };
 }
 function navTo(j) {
   const dest = j.ll ? `${j.ll[0]},${j.ll[1]}` : j.adr;
@@ -551,7 +602,7 @@ async function flushOut() {
       if (!ok) break;
       await idbDel('out', it.k);
       notify(`lk:${it.inRoom}:in`, { type: 'st' });
-      if (it.jobId && V?.jobs.get(it.jobId)) { V.jobs.get(it.jobId).sent = true; renderVeh(); }
+      if (it.jobId && V) { V.done.add(it.jobId); if (V.jobs.delete(it.jobId)) { toast('Kurzbericht übertragen – Auftrag abgeschlossen', 4000); renderVeh(); } }
     }
   } catch {} finally { flushing = false; }
 }
