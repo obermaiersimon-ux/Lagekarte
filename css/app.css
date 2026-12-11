@@ -592,7 +592,7 @@ body[data-mode=afs] #afsView { display: block; }
 .afs-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .afs-bar .spacer { flex: 1; }
 .afs-sum { font-size: 13px; color: var(--muted); }
-.st-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin: 0 4px 0 8px; vertical-align: -1px; }
+.afs-sum .st-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin: 0 4px 0 8px; vertical-align: -1px; }
 .warn-btn { background: #fff4e0; border-color: #f5a623; color: #8a5300; }
 .afs-cols { display: grid; grid-template-columns: 1fr 320px; gap: 14px; align-items: start; }
 @media (max-width: 900px) { .afs-cols { grid-template-columns: 1fr; } }
@@ -696,3 +696,4 @@ body[data-screen=afsveh] #afsVeh { display: flex; }
 .fms-tag b { background: #fff; color: #1b1b1b; border-radius: 50%; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
 .fms-tag.sm { font-size: 12px; padding: 2px 8px 2px 3px; align-self: flex-start; margin: 3px 0; }
 .fms-n { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: var(--c); color: var(--on, #fff); font-style: normal; font-weight: 800; font-size: 12px; align-items: center; justify-content: center; }
+.fms-sum { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; } .fms-sum > b { margin-right: 4px; }
