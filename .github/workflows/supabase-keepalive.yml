@@ -26,8 +26,11 @@ jobs:
           if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "::warning::SUPABASE_URL / SUPABASE_KEY fehlen (Settings › Secrets › Actions)"; exit 0; fi
           case "$KEY" in sb_secret_*) echo "::error::Bitte den publishable Key verwenden, nicht den Secret Key"; exit 1;; esac
           # Eine kleine Datenbankabfrage (ohne Anmeldung liefert sie keine Daten – sie zählt aber als Aktivität)
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$URL/rest/v1/lk_units?select=id&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
-          echo "Supabase antwortet mit HTTP $code"
+          URL="${URL%/}"; URL="${URL%/rest/v1}"
+          code=$(curl -s -o /tmp/r.json -w '%{http_code}' --max-time 30 "$URL/rest/v1/lk_units?select=id&limit=1" -H "apikey: $KEY")
+          echo "Supabase antwortet mit HTTP $code: $(head -c 200 /tmp/r.json)"
+          # „permission denied“ (42501) = Datenbank hat geantwortet → zählt als Aktivität. „Invalid API key“ = falscher Key.
+          if grep -qi 'invalid api key\|no api key' /tmp/r.json; then echo "::error::Key ungültig – bitte den publishable Key aus Project Settings › API Keys eintragen"; exit 1; fi
           if [ "$code" = "000" ] || [ "${code:0:1}" = "5" ]; then echo "::error::Supabase nicht erreichbar (HTTP $code) – evtl. schon pausiert: im Dashboard „Restore project“"; exit 1; fi
   repo-aktiv:
     if: github.event.schedule == '37 4 1 * *'
