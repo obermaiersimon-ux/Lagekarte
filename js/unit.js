@@ -8,6 +8,7 @@ import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
 import { configured, setupDlg, api, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
+import * as E2E from './e2e.js';
 
 let sb = null, chU = null, active = null, activeU = 0, online = [], members = [], ustate = 'off';
 let app = { open: () => {}, home: () => {} }, following = null, poll = null;
@@ -102,10 +103,10 @@ async function fetchActive() {
   const { data, error } = await sb.from('lk_items').select('id,data,u,deleted').eq('room', ROOM()).in('id', ['active']);
   if (error) return;
   const r = data?.[0];
-  if (r) setActive(r.deleted ? null : r.data, r.u); else setActive(null, 1);
+  if (r) setActive(r.deleted ? null : await E2E.open(r.data).catch(() => null), r.u); else setActive(null, 1);
 }
 function onMsg(p) {
-  if (p?.type === 'active') setActive(p.data, p.u);
+  if (p?.type === 'active') E2E.open(p.data).then(d => setActive(d, p.u), () => {});
   if (p?.type === 'members') refresh();
 }
 function setActive(a, u) {
@@ -136,9 +137,11 @@ async function follow(force = false) {
 }
 async function writeActive(a) {
   const u = Date.now();
-  const { error } = await sb.from('lk_items').upsert([{ unit: U().id, room: ROOM(), id: 'active', kind: 'unit', data: a, u, deleted: !a }]);
+  let enc;
+  try { enc = await E2E.seal(a); } catch (err) { toast(err.message, 6000); return false; }
+  const { error } = await sb.from('lk_items').upsert([{ unit: U().id, room: ROOM(), id: 'active', kind: 'unit', data: enc, u, deleted: !a }]);
   if (error) { toast('Einheit nicht erreichbar: ' + error.message, 5000); return false; }
-  chU?.send({ type: 'broadcast', event: 'unit', payload: { type: 'active', data: a, u } }).catch(() => {});
+  chU?.send({ type: 'broadcast', event: 'unit', payload: { type: 'active', data: enc, u } }).catch(() => {});
   setActive(a, u);
   return true;
 }
@@ -172,12 +175,14 @@ export async function startForUnit(e) {
 }
 export async function endForAll() {
   if (!active) return;
-  if (!await confirmDlg(`Einsatz „${active.title}“ für alle Tablets beenden? Die Daten bleiben auf allen Geräten gespeichert. Gast-Tablets verlieren ihre Freigabe.`, 'Beenden', true)) return;
-  const t = active.title;
+  if (!await confirmDlg(`Einsatz „${active.title}“ für alle Tablets beenden? Die Daten bleiben auf allen Geräten gespeichert, die Kopie auf dem Server wird gelöscht. Gast-Tablets verlieren ihre Freigabe.`, 'Beenden', true)) return;
+  const t = active.title, room = active.room;
   if (S.e?.sync?.room === active.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `Einsatz beendet (${myName()})` }));
   await new Promise(r => setTimeout(r, 800));   // Eintrag noch übertragen
   if (await writeActive(null)) {
     if (isFixed()) await sb.rpc('lk_end_guests', { p_unit: U().id });
+    // Serverkopie des Einsatzes löschen: alle Tablets haben ihre eigene Kopie, auf dem Server bleibt nichts liegen
+    await sb.from('lk_items').delete().eq('unit', U().id).eq('room', room);
     notifyMembers();
     toast(`Einsatz „${t}“ beendet`); app.home();
   }
@@ -207,14 +212,14 @@ async function inviteLink(kind) {
   const { data, error } = await sb.rpc('lk_keys', { p_unit: U().id, p_renew: false });
   if (error) { toast(error.message, 4000); return null; }
   const key = kind === 'fixed' ? data.fixed_key : data.guest_key;
-  return `${location.origin + location.pathname}#unit=${encodeURIComponent(U().id)}&k=${key}&n=${encodeURIComponent(U().name)}&sb=${encodeURIComponent(btoa(prefs.sb.url + '|' + prefs.sb.key))}`;
+  return `${location.origin + location.pathname}#unit=${encodeURIComponent(U().id)}&k=${key}&n=${encodeURIComponent(U().name)}&e=${U().ek}&sb=${encodeURIComponent(btoa(prefs.sb.url + '|' + prefs.sb.key))}`;
 }
 export async function joinUnit(input) {
   const s = String(input || '').trim();
-  const m = s.match(/unit=([^&\s]+)/), k = s.match(/[#&]k=([^&\s]+)/), n = s.match(/[#&]n=([^&\s]+)/), sbm = s.match(/sb=([^&\s]+)/);
-  if (!m || !k) return toast('Bitte den vollständigen Einladungslink einfügen', 4000);
+  const m = s.match(/unit=([^&\s]+)/), k = s.match(/[#&]k=([^&\s]+)/), n = s.match(/[#&]n=([^&\s]+)/), sbm = s.match(/sb=([^&\s]+)/), ek = s.match(/[#&]e=([A-Za-z0-9_-]{40,})/);
+  if (!m || !k || !ek) return toast('Bitte den vollständigen, aktuellen Einladungslink einfügen', 4000);
   if (sbm) { try { const [url, key] = atob(decodeURIComponent(sbm[1])).split('|'); if (url && key) prefs.sb = { url, key }; } catch {} }
-  prefs.unit = { id: decodeURIComponent(m[1]), key: k[1], name: n ? decodeURIComponent(n[1]) : 'Einheit', role: null };
+  prefs.unit = { id: decodeURIComponent(m[1]), key: k[1], ek: ek[1], name: n ? decodeURIComponent(n[1]) : 'Einheit', role: null };
   delete prefs.unitActive; delete prefs.unitFollowed; active = null; activeU = 0;
   savePrefs();
   if (!configured()) return setupDlg(() => connectUnit());
@@ -230,7 +235,7 @@ async function createUnit() {
   try { sb = await api(); } catch (err) { return toast('Anmeldung fehlgeschlagen: ' + err.message + ' – sind anonyme Anmeldungen in Supabase erlaubt?', 6000); }
   const { data, error } = await sb.rpc('lk_create_unit', { p_name: name, p_dev: myName() });
   if (error) return toast('Fehler: ' + error.message, 6000);
-  prefs.unit = { id: data.id, key: data.fixed_key, name, role: 'fixed' };
+  prefs.unit = { id: data.id, key: data.fixed_key, ek: E2E.newKey(), name, role: 'fixed' };
   delete prefs.unitActive; active = null; activeU = 0; savePrefs();
   await connectUnit();
   unitDlg();
