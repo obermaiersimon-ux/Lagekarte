@@ -85,7 +85,7 @@ $('#newBtn').addEventListener('click', async () => {
         const sw = String(r.schlagwort || '').replace(/^#?[A-Z]{1,3}\d{3,5}#/, '').replace(/#/g, ' ').trim();
         fm.elements.title.value = [r.stichwort, sw].filter(Boolean).join(' – ') || fm.elements.title.value;
         fm.elements.ort.value = [r.strasse, r.ort].filter(Boolean).join(', ') || fm.elements.ort.value;
-        const rows = [['Einsatz-Nr.', r.nr], ['Schlagwort', sw], ['Objekt', r.objekt], ['Prio', r.prio], ['Einsatzmittel', r.einsatzmittel], ['Bemerkung', r.bemerkung]].filter(x => x[1]);
+        const rows = [['Einsatz-Nr.', r.nr], ['Schlagwort', sw], ['Objekt', r.objekt], ['Koordinaten', r.koord ? `${r.koord.lat.toFixed(5)}, ${r.koord.lng.toFixed(5)} (${r.koord.src})` : r.koordText ? r.koordText + ' – nicht lesbar' : ''], ['Prio', r.prio], ['Mitteiler', r.mitteiler], ['Einsatzmittel', r.einsatzmittel], ['Bemerkung', r.bemerkung]].filter(x => x[1]);
         const dl = api.body.querySelector('.fax-res'); dl.hidden = false;
         dl.innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
         st.textContent = `${n} Angaben erkannt – bitte kurz prüfen`;
@@ -218,6 +218,8 @@ const FUNK_TYP = [[/^10$/, 'KdoW'], [/^11$/, 'ELW 1'], [/^12$/, 'ELW 2'], [/^14$
 function applyFax(e, r) {
   pendingFax = { id: e.id, data: r };
   e.alarm = { prio: r.prio || '', nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
+  // Koordinaten aus dem Fax: Karte gleich auf den Einsatzort stellen (keine Adresssuche nötig)
+  if (r.koord) { e.alarm.koord = r.koordText || ''; e.map.center = [+r.koord.lat.toFixed(6), +r.koord.lng.toFixed(6)]; e.map.zoom = 18; }
   // Alarmierte Einsatzmittel landen als „Anfahrt“ im Pool der Funkskizze
   e.forces ||= [];
   for (const name of String(r.einsatzmittel || '').split(/\s*,\s*/).filter(Boolean)) {
@@ -630,7 +632,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '39';
+export const APP_VERSION = '40';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
