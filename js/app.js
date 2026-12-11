@@ -659,7 +659,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
 // auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
-export const APP_VERSION = '53';
+export const APP_VERSION = '54';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
@@ -738,6 +738,6 @@ function checkJoinHash() {
     if (d) { prefs.sb = d; savePrefs(); toast('Supabase-Zugangsdaten übernommen – jetzt „Einheit einrichten“', 5000); }
   }
 }
-initUnit({ open: id => openEinsatz(id), home: () => showHome() });
+initUnit({ open: id => openEinsatz(id), home: () => showHome(), vehicle: (after, opt) => vehicleDlg(after, opt) });
 checkJoinHash();
 window.addEventListener('hashchange', checkJoinHash);

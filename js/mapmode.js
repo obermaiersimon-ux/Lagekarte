@@ -710,11 +710,11 @@ function searchDlg() {
 // ---------------------------------------------------------------- Eigenes Fahrzeug (GPS des Tablets)
 // Jedes Tablet gehört zu einem Fahrzeug (Einstellung nur auf diesem Gerät). „Fahrzeug abstellen“
 // fixiert den aktuellen GPS-Standort einmalig – danach darf das Tablet das Fahrzeug verlassen.
-export function vehicleDlg(after) {
+export function vehicleDlg(after, opt = {}) {
   const v = prefs.myVeh || { sym: 'fw-hlf', text: '', label: '' };
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
   const fz = SYMBOLS.filter(s => s.cat === 'fzg');
-  body.innerHTML = `<div class="hint">Gilt nur für dieses Tablet. Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
+  body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt nur für dieses Tablet. Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
     <div class="palette veh-pal">${fz.map(s => `<button type="button" class="pal-item ${s.id === v.sym ? 'on' : ''}" data-id="${s.id}">${symbolSVG(s.id)}<span>${esc(s.name)}</span></button>`).join('')}</div>
     <label>Text im Zeichen<input class="input" name="text" value="${esc(v.text || '')}" placeholder="z. B. HLF 20"></label>
     <label>Funkrufname<input class="input" name="label" value="${esc(v.label || '')}" placeholder="z. B. Florian Taufkirchen 40/1"></label>`;
@@ -723,15 +723,18 @@ export function vehicleDlg(after) {
     const it = e.target.closest('.pal-item'); if (!it) return;
     sym = it.dataset.id; $$('.veh-pal .pal-item', body).forEach(b => b.classList.toggle('on', b === it));
   });
-  sheet({ title: 'Mein Fahrzeug', body, wide: true, buttons: [
-    ...(prefs.myVeh ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
+  let saved = false;
+  const sh = sheet({ title: opt.title || 'Mein Fahrzeug', body, wide: true, buttons: [
+    ...(prefs.myVeh && !opt.required ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
     { label: 'Abbrechen' },
-    { label: 'Speichern', cls: 'primary', onClick: () => {
+    { label: opt.ok || 'Speichern', cls: 'primary', onClick: () => {
       const f = new FormData(body);
+      if (opt.required && !f.get('label').trim()) { toast('Bitte den Funkrufnamen eintragen', 3500); return false; }
       prefs.myVeh = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
-      savePrefs(); after?.();
+      savePrefs(); saved = true; after?.(true);
     } },
   ] });
+  if (opt.required) sh.onClose = () => { if (!saved) after?.(false); };
 }
 function vehName(v) { return v.text || symbolById(v.sym)?.name || 'Fahrzeug'; }
 function parkVehicle() {

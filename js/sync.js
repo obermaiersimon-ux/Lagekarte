@@ -67,7 +67,11 @@ begin
   if not found then raise exception 'Einheit unbekannt'; end if;
   select * into m from lk_members where unit = p_unit and uid = auth.uid();
   if p_key = un.fixed_key then v_role := 'fixed';
-  elsif p_key = un.guest_key then v_role := 'guest';
+  elsif p_key = un.guest_key then
+    -- Gast-Links gelten nur, solange ein Einsatz läuft (und werden beim Einsatzende erneuert)
+    if not exists (select 1 from lk_items where unit = p_unit and room = p_unit || ':unit' and id = 'active' and not deleted)
+      then raise exception 'Gast-Link ungültig: kein laufender Einsatz'; end if;
+    v_role := 'guest';
   elsif found and m.status = 'ok' then v_role := m.role;   -- schon freigegeben: erneuerte Links trennen das Gerät nicht
   else raise exception 'Link ungültig oder erneuert'; end if;
   if not found then
@@ -96,8 +100,23 @@ create or replace function public.lk_end_guests(p_unit text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte'; end if;
-  update lk_members set status = 'pending', updated = now() where unit = p_unit and role = 'guest' and status = 'ok';
+  -- Gäste gehören nur zu einem Einsatz: komplett aus der Einheit entfernen und Gast-Link erneuern
+  delete from lk_members where unit = p_unit and role = 'guest';
+  update lk_units set guest_key = lk_key() where id = p_unit;
 end $$;
+
+create or replace function public.lk_remove_member(p_unit text, p_uid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte'; end if;
+  if p_uid = auth.uid() then raise exception 'Eigenes Gerät: bitte „Einheit verlassen“'; end if;
+  delete from lk_members where unit = p_unit and uid = p_uid;
+end $$;
+
+-- Eigenes Gerät abmelden (Einheit verlassen)
+create or replace function public.lk_leave(p_unit text) returns void
+language sql security definer set search_path = public as $$
+  delete from lk_members where unit = p_unit and uid = auth.uid() and status <> 'blocked' $$;
 
 create or replace function public.lk_keys(p_unit text, p_renew boolean default false) returns json
 language plpgsql security definer set search_path = public as $$
@@ -113,9 +132,11 @@ revoke all on public.lk_units, public.lk_members, public.lk_items from anon;
 grant select, insert, update, delete on public.lk_items to authenticated;
 grant select on public.lk_members to authenticated;
 revoke execute on function public.lk_create_unit(text, text), public.lk_join(text, text, text),
-  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean) from public, anon;
+  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean),
+  public.lk_remove_member(text, uuid), public.lk_leave(text) from public, anon;
 grant execute on function public.lk_create_unit(text, text), public.lk_join(text, text, text),
-  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean) to authenticated;
+  public.lk_set_member(text, uuid, text), public.lk_end_guests(text), public.lk_keys(text, boolean),
+  public.lk_remove_member(text, uuid), public.lk_leave(text) to authenticated;
 
 -- Live-Kanäle (Kanalname lk:<Einheit>:<…>) nur für freigegebene Geräte
 drop policy if exists "lk rt read" on realtime.messages;
