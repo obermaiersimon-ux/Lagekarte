@@ -195,15 +195,19 @@ async function getWorker(progress) {
   return worker;
 }
 // Foto aufbereiten: verkleinern/vergrößern auf ~2200 px Breite, Graustufen, Kontrast
-async function prepare(file, soft = false) {
+async function prepare(file, soft = false, rot = 0) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(async () => {
     const url = URL.createObjectURL(file);
     try { return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   });
-  const W0 = bmp.width, H0 = bmp.height, k = Math.min(3, (soft ? 1500 : 2200) / W0);
+  // rot: Bild drehen (falls die Kamera die Ausrichtung nicht mitliefert oder das Fax quer fotografiert wurde)
+  const side = rot % 180 !== 0, W0 = side ? bmp.height : bmp.width, H0 = side ? bmp.width : bmp.height, k = Math.min(3, (soft ? 1500 : 2200) / W0);
   const cv = document.createElement('canvas'); cv.width = Math.round(W0 * k); cv.height = Math.round(H0 * k);
   const cx = cv.getContext('2d', { willReadFrequently: true });
-  cx.imageSmoothingQuality = 'high'; cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  cx.imageSmoothingQuality = 'high';
+  cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180);
+  const dw = (side ? cv.height : cv.width), dh = (side ? cv.width : cv.height);
+  cx.drawImage(bmp, -dw / 2, -dh / 2, dw, dh); cx.setTransform(1, 0, 0, 1, 0, 0);
   // Schatten und ungleichmäßige Beleuchtung ausgleichen: Helligkeit durch den örtlichen Papierton teilen
   const bw = Math.max(8, Math.round(cv.width / 40)), bh = Math.max(8, Math.round(cv.height / 40));
   const sm = document.createElement('canvas'); sm.width = bw; sm.height = bh;
@@ -233,12 +237,17 @@ export async function readFaxImage(file, progress) {
   busy = true;
   try {
     const [w, cv] = await Promise.all([getWorker(progress), prepare(file)]);
-    const t1 = (await w.recognize(cv)).data.text, q1 = faxQuality(t1);
-    if (faxReadable(q1)) return t1;
-    // Zweiter Versuch mit weicherer, kleinerer Aufbereitung (hilft bei Rauschen, Unschärfe, Raster)
-    progress?.({ status: 'recognizing text', progress: 0.5 });
-    const t2 = (await w.recognize(await prepare(file, true))).data.text, q2 = faxQuality(t2);
-    return q2.labels > q1.labels || (q2.labels === q1.labels && q2.junk < q1.junk) ? t2 : t1;
+    let best = (await w.recognize(cv)).data.text, bq = faxQuality(best);
+    if (faxReadable(bq)) return best;
+    // Weitere Versuche: gedreht (Kamera liefert Ausrichtung nicht/Fax quer fotografiert), dann weichere Aufbereitung
+    const tries = [[false, 90], [false, 270], [true, 0], [false, 180]];
+    for (let i = 0; i < tries.length; i++) {
+      progress?.({ status: 'recognizing text', progress: (i + 1) / (tries.length + 1), retry: true });
+      const t = (await w.recognize(await prepare(file, ...tries[i]))).data.text, q = faxQuality(t);
+      if (q.labels > bq.labels || (q.labels === bq.labels && q.junk < bq.junk)) { best = t; bq = q; }
+      if (faxReadable(q)) break;
+    }
+    return best;
   } finally { busy = false; }
 }
 // Erkennung im Hintergrund vorbereiten (lädt einmalig ~5 MB, danach offline verfügbar)

@@ -107,7 +107,7 @@ $('#newBtn').addEventListener('click', async () => {
         const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
         st.textContent = 'Fax wird gelesen…';
         try {
-          const text = await readFaxImage(file, m => { if (m.status === 'recognizing text') st.textContent = `Fax wird gelesen… ${Math.round(m.progress * 100)} %`; else if (/load/.test(m.status)) st.textContent = 'Texterkennung wird vorbereitet…'; });
+          const text = await readFaxImage(file, m => { if (m.status === 'recognizing text') st.textContent = m.retry ? `Schwer lesbar – weiterer Versuch (gedreht/weicher)… ${Math.round(m.progress * 100)} %` : `Fax wird gelesen… ${Math.round(m.progress * 100)} %`; else if (/load/.test(m.status)) st.textContent = 'Texterkennung wird vorbereitet…'; });
           use(bestFax(text), 'foto', text);
         } catch (err) { st.textContent = 'Texterkennung fehlgeschlagen: ' + err.message; }
       }));
