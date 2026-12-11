@@ -1,4 +1,5 @@
 // Wetterdaten am Einsatzort: Deutscher Wetterdienst über Bright Sky (frei, ohne Schlüssel),
+import { logWeather } from './afspdf.js';
 // Ersatz Open-Meteo. Letzter Stand liegt im Einsatz (e.weather) und wird mit allen Tablets geteilt.
 import { S, commit, persist, emit, prefs, savePrefs } from './state.js';
 import { $, uid, esc, toast, fmtTime, fmtDateTime } from './util.js';
@@ -86,6 +87,7 @@ export async function refreshWeather(manual = false) {
         wx.logged = { wdir: c.wdir, t: Date.now() };
       }
       ev.weather = wx;
+      logWeather(ev, wx);
       persist(); emit();
     }
     if (manual) toast('Wetter aktualisiert');
