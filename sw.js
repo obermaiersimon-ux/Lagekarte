@@ -1,5 +1,5 @@
 // Lagekarte Service Worker: App offline + Kartenkacheln zwischenspeichern
-const VERSION = 'lk-v43';
+const VERSION = 'lk-v44';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/state.js', 'js/util.js', 'js/symbols.js', 'js/icons.js', 'js/gestures.js', 'js/mapmode.js', 'js/floormode.js', 'js/detect.js', 'js/sync.js', 'js/unit.js', 'js/rooms.js', 'js/planrooms.js', 'js/faxocr.js', 'js/record.js', 'js/kraefte.js', 'js/wetter.js', 'js/plaene.js', 'vendor/supabase/supabase.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',

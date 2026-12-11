@@ -34,7 +34,7 @@ function splitLabel(line) {
   const c = line.match(/^([0-9A-Za-zÄÖÜäöüß.\- ]{2,18}?)(\s*[:;|ı!]|\s*[.,](?=\s{2,}))/);
   if (c && /\d/.test(c[1]) && /[A-Za-z]{2}/.test(c[1])) line = c[1].replace(/0/g, 'O').replace(/8/g, 'ß').replace(/5/g, 'S').replace(/1/g, 'l') + ':' + line.slice(c[0].length);
   else if (c && /[.,]$/.test(c[2])) line = c[1] + ':' + line.slice(c[0].length);
-  const m = line.match(/^([A-Za-zÄÖÜäöüß.\- /]{3,18}?)(?:\s*[:;|ı!1]|\s+3)\s+(.*)$/) || line.match(/^([A-Za-zÄÖÜäöüß.\-]{3,16})\s{2,}(.*)$/);
+  const m = line.match(/^([A-Za-zÄÖÜäöüß.\- /]{3,18}?)(?:\s*[:;|ı!1]|\s+3)\s+(.*)$/) || line.match(/^([A-Za-zÄÖÜäöüß.\- ]{2,18}?)\s*[:;]()$/) || line.match(/^([A-Za-zÄÖÜäöüß.\-]{3,16})\s{2,}(.*)$/);
   if (!m) return null;
   const key = norm(m[1]); let best = null, bs = 0;
   for (const [k, l] of LABELS) { const s = Math.max(sim(key, l), key.length >= 4 && l.startsWith(key) ? 0.9 : 0); if (s > bs) { bs = s; best = k; } }
@@ -49,29 +49,18 @@ const clean = s => String(s || '').replace(/\s+/g, ' ').replace(/^[\s:;|ı.,-]+|
 export function parseAlarmFax(text) {
   const out = { nr: '', schlagwort: '', stichwort: '', strasse: '', ort: '', objekt: '', mitteiler: '', einsatzmittel: '', bemerkung: '', prio: '' };
   let sec = 'kopf', mittel = [], bem = [], koord = [], kNext = false, fbOrt = '', fbStr = '';
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.replace(/\s+$/, ''); if (!line.trim()) continue;
-    const s = sectionOf(line.trim()); if (s) { sec = s; kNext = false; continue; }
-    // Koordinaten können in der nächsten Zeile weitergehen (z. B. „Y: 5.356.301,24“)
-    if (kNext) { kNext = false; if (/^\s*[XYRHNE]?\s*[:;]?\s*[\d.,\s]{6,}$/i.test(line) || /^\s*(Y|H|N|Hochwert|Nord)/i.test(line)) { koord.push(line.trim()); continue; } }
-    // Einsatzmittel: Zeilen mit Funkrufname und Alarmierungszeit (auch wenn die Überschrift nicht erkannt wurde)
-    const dt = line.match(DT);
-    if (dt && (sec === 'mittel' || /\d{1,3}\s*\/\s*\d{1,2}/.test(line) || /^[A-ZÄÖÜ0-9]{1,3}\s?-\s?[A-ZÄÖÜ]{1,2}\s/.test(line.trim())) && !/termin/i.test(line)) {
-      const name = clean(line.slice(0, dt.index).replace(/[:;|ı]\s*$/, ''));
-      if (name && !/^(name|alarm|gef|ger)/i.test(name)) { mittel.push(name.replace(/\s*\/\s*/g, '/')); continue; }
-    }
-    const kv = splitLabel(line.trim());
-    // Ort ohne lesbare Bezeichnung: Postleitzahl + Ortsname (nicht im Kopf/Mitteiler, keine Telefonnummer)
-    const plz = !kv && sec !== 'kopf' && sec !== 'mitteiler' && line.match(/\b([0-9]{5})\s+([A-ZÄÖÜ][a-zäöüß]{2,}[^,;]*)/);
-    if (plz && !fbOrt) fbOrt = clean(plz[1] + ' ' + plz[2].split(/\s+[-–]\s+/)[0]);
-    if (!kv && sec === 'ort' && !fbStr && /(stra(ß|ss|b)e|str\.|weg|platz|gasse|ring|allee|\bSt\s?\d)/i.test(line) && !plz) fbStr = clean(line.replace(/^\S{0,9}\s*[:;.,]?\s+/, '').replace(/\s+Haus\S*\s*[:;|ı!.,]?\s*/i, ' '));
-    if (sec === 'bemerkung' && !kv) { if (!junk(line)) bem.push(line.trim()); continue; }
-    if (!kv) continue;
-    const [k, v0] = kv; let v = clean(v0);
-    if (!v || onlyLabel(v)) continue;
-    if (k === 'koord') { koord.push(v); kNext = true; continue; }
-    if ((k === 'nr' || k === 'einsatz') && !/wird vom|erzeugt/i.test(v)) out.nr ||= v;
-    else if (k === 'hausnr' && out.strasse && !/\d/.test(out.strasse)) out.strasse += ' ' + v;
+  let pending = [], hnr = '';
+  const phone = t => /^[+\d][\d\s/()-]{5,}$/.test(t);
+  const fits = (k, t) => ({
+    fax: phone(t), ruf: phone(t), nr: /^[A-Z]{1,3}\s?\d/.test(t) && !phone(t), einsatz: /^[A-Z]{1,3}\s?\d/.test(t) && !phone(t),
+    termin: /\d{1,2}\.\d{1,2}\.\d{2,4}/.test(t), ort: /\b\d{5}\b/.test(t), prio: /^\D{0,2}[1-3]\b/.test(t) && t.length < 8,
+    hausnr: /^\d{1,4}\s?[a-z]?(\s?[-/]\s?\d{1,4})?$/i.test(t), strasse: !/\b\d{5}\b/.test(t) && !phone(t), name: !phone(t),
+    koord: /\d{5}/.test(t), schlagwort: !phone(t),
+  })[k] ?? true;
+  function assign(k, v) {
+    if (k === 'koord') { koord.push(v); kNext = true; }
+    else if ((k === 'nr' || k === 'einsatz') && !/wird vom|erzeugt/i.test(v)) out.nr ||= v;
+    else if (k === 'hausnr') hnr ||= v;
     else if (k === 'name' && (sec === 'mittel' || (sec !== 'mitteiler' && /\d{1,3}\s*\/\s*\d{1,2}/.test(v)))) mittel.push(clean(v).replace(/\s*\/\s*/g, '/'));
     else if (k === 'strasse') {
       v = v.replace(/\s+Haus[-\s]?N\S*\s*$/i, '');   // leere Haus-Nr.
@@ -88,11 +77,45 @@ export function parseAlarmFax(text) {
     else if (k === 'name' && (sec === 'mitteiler' || (sec === 'kopf' && /ruf/i.test(v)))) { const r = v.split(/\s*Ruf\S*\s*[:;|ı!]?\s*/i).map(clean).filter(Boolean); out.mitteiler ||= r.join(', '); }
     else if (k === 'ruf' && sec === 'mitteiler' && out.mitteiler && !/\d{4}/.test(out.mitteiler)) out.mitteiler += ', ' + v;
   }
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.replace(/\s+$/, ''); if (!line.trim()) continue;
+    const s = sectionOf(line.trim()); if (s) { sec = s; kNext = false; pending = []; continue; }
+    // Koordinaten können in der nächsten Zeile weitergehen (z. B. „Y: 5.356.301,24“)
+    if (kNext) { kNext = false; if (/^\s*[XYRHNE]?\s*[:;]?\s*[\d.,\s]{6,}$/i.test(line) || /^\s*(Y|H|N|Hochwert|Nord)/i.test(line)) { koord.push(line.trim()); continue; } }
+    // Einsatzmittel: Zeilen mit Funkrufname und Alarmierungszeit (auch wenn die Überschrift nicht erkannt wurde)
+    const dt = line.match(DT);
+    if (dt && (sec === 'mittel' || /\d{1,3}\s*\/\s*\d{1,2}/.test(line) || /^[A-ZÄÖÜ0-9]{1,3}\s?-\s?[A-ZÄÖÜ]{1,2}\s/.test(line.trim())) && !/termin/i.test(line)) {
+      const name = clean(line.slice(0, dt.index).replace(/[:;|ı]\s*$/, ''));
+      if (name && !/^(name|alarm|gef|ger)/i.test(name)) { mittel.push(name.replace(/\s*\/\s*/g, '/')); continue; }
+    }
+    const kv = splitLabel(line.trim());
+    // Ort ohne lesbare Bezeichnung: Postleitzahl + Ortsname (nicht im Kopf/Mitteiler, keine Telefonnummer)
+    const plz = !kv && sec !== 'kopf' && sec !== 'mitteiler' && line.match(/\b([0-9]{5})\s+([A-ZÄÖÜ][a-zäöüß]{2,}[^,;]*)/);
+    if (plz && !fbOrt) fbOrt = clean(plz[1] + ' ' + plz[2].split(/\s+[-–]\s+/)[0]);
+    if (!kv && sec === 'ort' && !fbStr && /(stra(ß|ss|b)e|str\.|weg|platz|gasse|ring|allee|\bSt\s?\d)/i.test(line) && !plz) fbStr = clean(line.replace(/^\S{0,9}\s*[:;.,]?\s+/, '').replace(/\s+Haus\S*\s*[:;|ı!.,]?\s*/i, ' '));
+    if (sec === 'bemerkung' && !kv) { if (!junk(line)) bem.push(line.trim()); continue; }
+    if (!kv) {
+      const t = clean(line);
+      // Wert ohne Bezeichnung: gehört zu einer leeren Bezeichnung darüber (Bezeichnungen und Werte als getrennte Spalten gelesen)
+      if (pending.length && t && !junk(line) && !/^[:;]/.test(t)) {
+        const i = pending.findIndex(k => fits(k, t));
+        if (i >= 0) { assign(pending.splice(i, 1)[0], t); continue; }
+      }
+      // Einsatzmittel ohne Uhrzeit in derselben Zeile (Zeit steht darunter)
+      if (sec === 'mittel' && /[A-Za-zÄÖÜäöü]{2}/.test(t) && !/^[:;]/.test(t) && (/\d{1,3}\s*\/\s*\d{1,2}/.test(t) || /^[A-ZÄÖÜ0-9]{1,3}\s?-\s?[A-ZÄÖÜ]/.test(t)))
+        mittel.push(clean(t.replace(/\s*[:;]\s*\d.*$/, '')).replace(/\s*\/\s*/g, '/'));
+      continue;
+    }
+    const [k, v0] = kv; const v = clean(v0);
+    if (!v || onlyLabel(v)) { if (!['alarmiert', 'abschnitt', 'station'].includes(k)) pending.push(k); continue; }
+    assign(k, v);
+  }
   // Stichwort aus dem Schlagwort (#B1710#… → B 3 lässt sich nicht ableiten; Kurzform „B 3“ steht oft vorne)
   if (!out.stichwort) { const m = out.schlagwort.match(/^([A-Z]{1,4}\s?\d{1,2})\b/); if (m) out.stichwort = m[1]; }
   out.einsatzmittel = [...new Set(mittel)].join(', ');
   out.bemerkung = bem.join(' ');
   out.ort ||= fbOrt; out.strasse ||= fbStr;
+  if (hnr && out.strasse && !/\d/.test(out.strasse)) out.strasse += ' ' + hnr;
   if (koord.length) { out.koordText = clean(koord.join(' ')); out.koord = parseKoord(out.koordText); }
   return out;
 }

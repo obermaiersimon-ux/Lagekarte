@@ -60,7 +60,7 @@ $('#newBtn').addEventListener('click', async () => {
     <label>Einsatz / Stichwort<input class="input" name="title" placeholder="z. B. B3 Wohnungsbrand" autocomplete="off"></label>
     <label>Einsatzort<input class="input" name="ort" placeholder="Straße, Ort" autocomplete="off"></label>
     <div class="fax-box">
-      <div class="row"><label class="btn fax-cam">📷 Alarmfax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><span class="hint fax-st">Wird auf dem iPad gelesen (offline), Foto wird nicht gespeichert.</span></div>
+      <div class="row"><label class="btn fax-cam">📷 Alarmfax fotografieren<input type="file" accept="image/*" capture="environment" hidden data-a="faxcam"></label><label class="btn fax-pick">🖼 Bild / Screenshot wählen<input type="file" accept="image/*" hidden data-a="faxpick"></label><span class="hint fax-st">Wird auf dem iPad gelesen (offline), Foto wird nicht gespeichert.</span></div>
       <dl class="fax-res" hidden></dl>
       <details class="fax-raw" hidden><summary class="hint">Erkannten Text anzeigen</summary><pre></pre></details>
       <details><summary class="hint">Faxtext stattdessen einfügen</summary>
@@ -101,14 +101,14 @@ $('#newBtn').addEventListener('click', async () => {
           }).catch(() => { st.textContent = `${n} Angaben erkannt – Einsatzort bitte eintragen`; });
         } else if (!(r.strasse || r.ort)) st.textContent = `${n} Angaben erkannt – Einsatzort nicht lesbar, bitte eintragen`;
       };
-      api.body.querySelector('[data-a=faxcam]').addEventListener('change', async ev => {
+      api.body.querySelectorAll('[data-a=faxcam],[data-a=faxpick]').forEach(inp => inp.addEventListener('change', async ev => {
         const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
         st.textContent = 'Fax wird gelesen…';
         try {
           const text = await readFaxImage(file, m => { if (m.status === 'recognizing text') st.textContent = `Fax wird gelesen… ${Math.round(m.progress * 100)} %`; else if (/load/.test(m.status)) st.textContent = 'Texterkennung wird vorbereitet…'; });
           use(bestFax(text), 'foto', text);
         } catch (err) { st.textContent = 'Texterkennung fehlgeschlagen: ' + err.message; }
-      });
+      }));
       api.body.querySelector('[data-a=fax]').addEventListener('click', () => {
         const ta = api.body.querySelector('[name=fax]'); if (!ta.value.trim()) return;
         use(bestFax(ta.value), 'text'); ta.value = '';
@@ -647,7 +647,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '43';
+export const APP_VERSION = '44';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
