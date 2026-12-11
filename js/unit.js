@@ -51,6 +51,11 @@ async function connectUnit() {
   if (!U()?.id || !configured()) return render();
   ustate = 'busy'; render();
   try { sb = await api(); } catch (err) { ustate = navigator.onLine === false ? 'offline' : 'err'; render(); return; }
+  // Von einem Stammgerät entfernt? Dann NICHT mit dem gespeicherten Link automatisch wieder beitreten
+  if (U().uid && U().uid === sb._uid) {
+    const { data: me, error: e0 } = await sb.from('lk_members').select('status').eq('unit', U().id).eq('uid', sb._uid);
+    if (!e0 && !me?.length) { removed(); return; }
+  }
   // Beitritt bestätigen (legt das Gerät an bzw. aktualisiert Namen); Ergebnis: Rolle + Freigabe
   const { data, error } = await sb.rpc('lk_join', { p_unit: U().id, p_key: U().key, p_dev: myName() });
   if (error) {
@@ -58,7 +63,7 @@ async function connectUnit() {
     if (/ungültig|unbekannt/i.test(error.message) && U().role === 'guest') { guestDone(); return; }
     ustate = /ungültig|unbekannt/i.test(error.message) ? 'invalid' : 'err'; render(); return;
   }
-  prefs.unit = { ...U(), name: data.name, role: data.role }; savePrefs();
+  prefs.unit = { ...U(), name: data.name, role: data.role, uid: sb._uid }; savePrefs();
   if (data.status === 'pending') { ustate = 'pending'; render(); clearInterval(poll); poll = setInterval(checkPending, 5000); return; }
   if (data.status === 'blocked') { ustate = 'blocked'; render(); return; }
   clearInterval(poll);
@@ -106,6 +111,13 @@ function guestDone() {
   if (S.e?.sync?.unit === U()?.id) app.home();
   leave(true);
   toast(`Gastzugang bei „${n}“ beendet – die Verbindung wurde getrennt`, 6000);
+}
+function removed() {
+  const n = U()?.name || 'Einheit';
+  if (AFS.vehicleActive()) AFS.stopVehicle();
+  if (S.e?.sync?.unit === U()?.id) app.home();
+  leave(U()?.role === 'guest');
+  toast(`Dieses Tablet wurde aus der Einheit „${n}“ entfernt. Zum erneuten Beitritt wird ein Einladungslink gebraucht.`, 7000);
 }
 function lostAccess() {
   if (S.e?.sync?.unit === U()?.id) { toast('Zugriff auf die Einheit wurde beendet', 5000); app.home(); }
@@ -155,8 +167,8 @@ async function follow(force = false, forceFull = false) {
   // AFS-Lage: Fahrzeuge bekommen nur ihre Aufträge (Fahrzeug-Ansicht), nicht den ganzen Einsatz
   if (active.afs && prefs.guestAs?.kind === 'veh' && !forceFull) {
     prefs.unitFollowed = active.room; savePrefs();
-    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home(),
-      onWork: U()?.role === 'fixed' ? () => follow(true, true) : null });
+    // Fahrzeuggeräte sehen nur ihre Aufträge – Lagekarte, Kräfte, Funkskizze, Präsentation bleiben der AFS vorbehalten
+    return AFS.openVehicle({ room: active.room, title: active.title, as: prefs.guestAs, myUid: myUid(), onEnd: () => app.home() });
   }
   following = active.room;
   prefs.unitFollowed = active.room; savePrefs();

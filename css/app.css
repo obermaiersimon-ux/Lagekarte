@@ -601,7 +601,8 @@ body[data-mode=afs] #afsView { display: block; }
 .afs-jh { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .afs-nr { font-variant-numeric: tabular-nums; color: var(--dark); }
 .afs-st { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--c); }
-.prio-tag { background: var(--red); color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 12px; font-weight: 700; }
+.prio-tag { background: var(--pc); color: #fff; border-radius: 6px; padding: 1px 7px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+.prio-tag.p3 { background: #e8f5ec; color: #2e7d46; }
 .afs-adr { color: #333; margin: 2px 0 6px; }
 .afs-jf { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .afs-jf small { color: var(--muted); }
@@ -629,8 +630,7 @@ body[data-screen=afsveh] #afsVeh { display: flex; }
 .gps-on { background: #34c759; color: #fff; font-weight: 700; font-size: 13px; border-radius: 14px; padding: 4px 10px; white-space: nowrap; animation: gpsPulse 2s infinite; }
 @keyframes gpsPulse { 50% { opacity: .65; } }
 .av-body { width: 100%; max-width: 720px; margin: 0 auto; padding: 14px calc(var(--sar) + 14px) calc(var(--sab) + 24px) calc(var(--sal) + 14px); display: flex; flex-direction: column; gap: 12px; }
-.av-job { background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.1); border-left: 6px solid #f5a623; }
-.av-job.prio { border-left-color: var(--red); }
+.av-job { background: #fff; border-radius: 14px; padding: 0 14px 14px; box-shadow: 0 1px 4px rgba(0,0,0,.1); border-left: 8px solid var(--c); overflow: hidden; }
 .av-job.done { border-left-color: #34c759; opacity: .75; }
 .av-jh { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 18px; }
 .av-adr { font-size: 20px; font-weight: 600; margin: 6px 0; }
@@ -665,3 +665,34 @@ body[data-screen=afsveh] #afsVeh { display: flex; }
   .pr-img img { width: 100%; }
 }
 .afs-kv div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+
+.afs-pin span.p1 { box-shadow: 0 0 0 3px #c8102e, 0 1px 6px rgba(0,0,0,.5); }
+.afs-pin span.p2 { box-shadow: 0 0 0 3px #f08c00, 0 1px 6px rgba(0,0,0,.5); }
+.prio-pick .seg-btn.on { background: var(--pc); border-color: var(--pc); color: #fff; }
+.av-prio { margin: 0 -14px 10px; padding: 8px 14px; font-weight: 800; font-size: 17px; letter-spacing: .02em; color: #fff; background: var(--pc); text-transform: uppercase; }
+.av-prio.p3 { background: #e8f5ec; color: #2e7d46; font-size: 14px; }
+.av-pop .av-prio { margin: 0 0 10px; border-radius: 10px; }
+.av-prio.p1 { animation: gpsPulse 1.2s infinite; }
+.av-stat { background: var(--c); color: #fff; font-weight: 800; border-radius: 14px; padding: 4px 12px; white-space: nowrap; font-size: 14px; }
+.av-head { flex-wrap: wrap; }
+.av-track { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 10px; }
+.av-track span { text-align: center; font-size: 12px; font-weight: 700; padding: 6px 2px; border-radius: 6px; background: #eceef2; color: #8a8f98; }
+.av-track span.on { background: var(--c); color: #fff; }
+.av-next { background: var(--c); border-color: var(--c); color: #fff; }
+.av-map { height: 150px; border-radius: 10px; overflow: hidden; margin: 8px 0; border: 1px solid var(--line); }
+.av-map.big { height: 220px; }
+.av-alert .sheet { border-top: 8px solid var(--red); }
+.av-stat.sm { font-size: 12px; padding: 2px 8px; align-self: flex-start; margin: 3px 0; }
+.afs-v.free b::before, .afs-v.busy b::before { content: none; }
+/* Statustasten Fahrzeug (wie Funkstatus) */
+.av-fms { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 10px 12px; background: #fff; border-bottom: 1px solid #e3e6eb; position: sticky; top: 0; z-index: 5; }
+.av-fms button { border: 3px solid var(--c); background: #fff; color: var(--c); border-radius: 12px; padding: 8px 4px; min-height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.av-fms button b { font-size: 30px; line-height: 1; }
+.av-fms button span { font-size: 12px; font-weight: 700; text-align: center; line-height: 1.15; }
+.av-fms button.on { background: var(--c); color: #fff; box-shadow: 0 0 0 3px #fff inset; }
+.av-fms button:active { transform: scale(.96); }
+@media (min-width: 700px) { .av-fms button { min-height: 92px; } .av-fms button b { font-size: 38px; } .av-fms button span { font-size: 14px; } }
+.fms-tag { display: inline-flex; align-items: center; gap: 6px; background: var(--c); color: #fff; border-radius: 14px; padding: 3px 10px 3px 4px; font-weight: 700; font-size: 13px; }
+.fms-tag b { background: #fff; color: var(--c); border-radius: 50%; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+.fms-tag.sm { font-size: 12px; padding: 2px 8px 2px 3px; align-self: flex-start; margin: 3px 0; }
+.fms-n { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: var(--c); color: #fff; font-style: normal; font-weight: 800; font-size: 12px; align-items: center; justify-content: center; }
