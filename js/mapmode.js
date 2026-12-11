@@ -711,7 +711,7 @@ function searchDlg() {
 // Jedes Tablet gehört zu einem Fahrzeug (Einstellung nur auf diesem Gerät). „Fahrzeug abstellen“
 // fixiert den aktuellen GPS-Standort einmalig – danach darf das Tablet das Fahrzeug verlassen.
 export function vehicleDlg(after, opt = {}) {
-  const v = prefs.myVeh || { sym: 'fw-hlf', text: '', label: '' };
+  const v = { sym: 'fw-hlf', text: '', label: '', ...(opt.value || prefs.myVeh || {}) };
   const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
   const fz = SYMBOLS.filter(s => s.cat === 'fzg');
   body.innerHTML = `${opt.hint ? `<div class="hint"><b>${opt.hint}</b></div>` : ''}<div class="hint">Gilt dauerhaft für dieses Tablet. Bei jedem Einsatz wird das Tablet automatisch dem passenden Fahrzeug aus dem Alarmfax zugeordnet (gleicher Ort und gleiche Nummer im Funkrufnamen). Mit dem Knopf <b>Fahrzeug abstellen</b> wird das Fahrzeug am aktuellen GPS-Standort auf die Lagekarte gesetzt.</div>
@@ -725,13 +725,15 @@ export function vehicleDlg(after, opt = {}) {
   });
   let saved = false;
   const sh = sheet({ title: opt.title || 'Mein Fahrzeug', body, wide: true, buttons: [
-    ...(prefs.myVeh && !opt.required ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
+    ...(prefs.myVeh && !opt.required && !opt.onSave ? [{ label: 'Entfernen', cls: 'danger', onClick: () => { delete prefs.myVeh; savePrefs(); } }] : []),
     { label: 'Abbrechen' },
     { label: opt.ok || 'Speichern', cls: 'primary', onClick: () => {
       const f = new FormData(body);
       if (opt.required && !f.get('label').trim()) { toast('Bitte den Funkrufnamen eintragen', 3500); return false; }
-      prefs.myVeh = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
-      savePrefs(); saved = true; after?.(true);
+      const nv = { key: v.key || Math.random().toString(36).slice(2, 10), sym, text: f.get('text').trim(), label: f.get('label').trim() };
+      saved = true;
+      if (opt.onSave) return after?.(opt.onSave(nv));
+      prefs.myVeh = nv; savePrefs(); after?.(true);
     } },
   ] });
   if (opt.required) sh.onClose = () => { if (!saved) after?.(false); };

@@ -7,7 +7,7 @@ import { planLibDlg, nearPlans, plans as allPlans } from './plaene.js';
 import { capture, recordDlg, recState, startRecording, viewBar, bindViewBar, leaveSnap, deleteSnaps, exportSnaps, importSnaps } from './record.js';
 import { ICON } from './icons.js';
 import { listRooms, resolveRoomVars, roomArea } from './rooms.js';
-import { initUnit, beforeNew, startForUnit, endForAll, isHost, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
+import { initUnit, beforeNew, startForUnit, endForAll, isHost, notHost, vehAsSaved, unitReady, unitDlg, joinUnit, track as unitTrack, render as unitRender } from './unit.js';
 import { connect as syncConnect, disconnect as syncDisconnect, setupDlg, parseSetup } from './sync.js';
 import '../doku/js/fax.js';   // Alarmfax-Leser aus der Einsatzdoku (setzt window.parseFax)
 import { parseAlarmFax, faxQuality, faxReadable, fieldOk, readFaxImage, warmUp as warmUpFax, preload as preloadFax } from './faxocr.js';
@@ -416,7 +416,7 @@ function renderMenu() {
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
       <div class="menu-head-btns"><button class="btn" data-menu="nav">${ICON.nav} Navigation</button><button class="btn" data-menu="meta">Einsatzdaten</button>
-      ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>'}</div></div>
+      ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : (notHost() ? '' : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>')}</div></div>
     <div class="tiles">${tiles.filter(([m]) => allowed(m === 'plans' || m === 'log' ? 'map' : m)).map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     ${allowed('map') ? `<div class="tiles small">
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
@@ -529,20 +529,25 @@ $('#exportBtn').addEventListener('click', () => {
   });
 });
 $('#eTitle').addEventListener('click', editMeta);
-$('#menuBtn').addEventListener('click', () => {
+$('#menuBtn').addEventListener('click', () => settingsDlg(true));
+$('#homeMenuBtn')?.addEventListener('click', () => settingsDlg(false));
+window.addEventListener('lk:unit', () => renderMenu());
+// Einstellungen: im Einsatz mit allen Punkten, auf der Startseite nur die allgemeinen
+function settingsDlg(inE) {
+  const E1 = inE && S.e, endOk = E1 && !notHost();
   const sh = sheet({ title: 'Einstellungen', body: `
     <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
     <div class="list">
-      <button class="list-btn" data-a="level">Umfang des Einsatzes (Stufe: ${LEVELS[lvOf(S.e)].name})…</button>
+      ${E1 ? `<button class="list-btn" data-a="level">Umfang des Einsatzes (Stufe: ${LEVELS[lvOf(S.e)].name})…</button>` : ''}
       <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
-      <button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
-      <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>
+      ${E1 ? `<button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
+      <button class="list-btn" data-a="meta">Einsatzdaten bearbeiten</button>` : ''}
       <button class="list-btn" data-a="veh">Mein Fahrzeug (dieses Tablet)</button>
-      <button class="list-btn" data-a="doku">Dokumentation: Fahrzeug, OneDrive, PIN, Messgerät…</button>
-      ${S.e && !S.e.closed ? '<button class="list-btn" data-a="close">Einsatz abschließen und exportieren…</button>' : ''}
-      ${S.e?.closed ? '<button class="list-btn" data-a="closed">Abgeschlossenen Einsatz exportieren…</button>' : ''}
-      <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>
+      ${E1 ? `<button class="list-btn" data-a="doku">Dokumentation: Fahrzeug, OneDrive, PIN, Messgerät…</button>
+      ${endOk && !S.e.closed ? '<button class="list-btn" data-a="close">Einsatz abschließen und exportieren…</button>' : ''}
+      ${S.e.closed ? '<button class="list-btn" data-a="closed">Abgeschlossenen Einsatz exportieren…</button>' : ''}
+      <button class="list-btn" data-a="json">Einsatz als Datei sichern / teilen</button>` : ''}
       <button class="list-btn" data-a="help">Kurzanleitung</button>
       <button class="list-btn" data-a="dsgvo">Datenschutz</button>
       <button class="list-btn" data-a="upd">App aktualisieren (Version ${APP_VERSION})</button>
@@ -556,7 +561,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'meta') editMeta();
     if (a === 'rec') recordDlg();
     if (a === 'unit') unitDlg();
-    if (a === 'veh') vehicleDlg();
+    if (a === 'veh') vehicleDlg(ok => ok && vehAsSaved());
     if (a === 'json') exportJSON(S.e);
     if (a === 'help') help();
     if (a === 'dsgvo') privacy();
@@ -565,7 +570,7 @@ $('#menuBtn').addEventListener('click', () => {
     if (a === 'closed') closedDlg();
     if (a === 'upd') hardUpdate();
   });
-});
+}
 
 function editMeta() {
   const e = S.e;
