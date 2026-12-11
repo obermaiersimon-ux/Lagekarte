@@ -66,7 +66,9 @@ function eff(o) {
 export function openMap() {
   if (!inited) init();
   const m = S.e.map;
-  if (m.center) map.setView(m.center, m.zoom ?? 17, { animate: false });
+  map.invalidateSize();   // Karte war evtl. ausgeblendet – sonst landet der Mittelpunkt versetzt
+  skipSave = !m.center && !m.image && !m.objects.length;
+  if (m.center) { const c = m.center, z = m.zoom ?? 17; map.setView(c, z, { animate: false }); setTimeout(() => { map.invalidateSize(); if (S.e?.map === m) map.setView(c, z, { animate: false }); }, 60); }
   else if (m.image) { map.invalidateSize(); map.fitBounds(m.image.bounds, { animate: false, padding: [10, 10] }); }
   else if (m.objects.length) {
     const b = L.latLngBounds(m.objects.flatMap(o => (o.ll ? [o.ll] : o.pts)));
@@ -101,7 +103,7 @@ function init() {
     sh.body.addEventListener('click', ev => { const id = ev.target.closest('[data-f]')?.dataset.f; if (!id) return; sh.close(); const f = up.find(x => x.id === id); placingSym = forceSym(f); placingForce = id; setTool('symbol'); });
   });
   map.on('moveend', () => {
-    if (!S.e) return;
+    if (!S.e || skipSave) return;   // Übersicht Deutschland nicht als Einsatzort speichern
     const c = map.getCenter();
     S.e.map.center = [c.lat, c.lng]; S.e.map.zoom = map.getZoom();
     persist();
@@ -562,6 +564,27 @@ function layerDlg() {
     if (e.target.name === 'opacity') { commit(ev => { ev.map.image.opacity = +e.target.value; }); return; }
     savePrefs(); render();
   });
+}
+let skipSave = false;
+// Einsatzort automatisch anfahren (beim ersten Öffnen eines neuen Einsatzes mit Adresse)
+export async function locateEinsatz(q) {
+  if (!q || navigator.onLine === false) return false;
+  for (const v of [...new Set(searchVariants(q))]) {
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=de&countrycodes=de&q=${encodeURIComponent(v)}`);
+      const x = (await r.json())[0];
+      if (x) {
+        if (!S.e) return false;
+        skipSave = false;
+        const exact = v === q || v === searchVariants(q)[1];
+        map.setView([+x.lat, +x.lon], exact ? 18 : 15, { animate: false });
+        toast(exact ? 'Karte auf Einsatzort gestellt' : `Genaue Adresse nicht gefunden – Karte auf „${v}“ gestellt`, 3500);
+        return true;
+      }
+    } catch { return false; }
+    await new Promise(r => setTimeout(r, 1100));
+  }
+  return false;
 }
 function searchVariants(q) {
   const a = q.replace(/\s*\([^)]*\)/g, '').replace(/\s+[-–]\s+[^,]*$/, '').replace(/\s+/g, ' ').trim();

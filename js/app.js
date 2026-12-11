@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
+import { openMap, locateEinsatz, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } from './floormode.js';
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
@@ -187,7 +187,7 @@ function openEinsatz(id, fresh = false) {
   syncConnect(S.e);
   startRecording();
   unitTrack(); unitRender();
-  autoSearch = fresh && !!e.ort;
+  autoSearch = !!e.ort;   // ohne Kartenausschnitt: beim Öffnen der Karte Einsatzort anfahren
 }
 
 function setMode(m) {
@@ -205,7 +205,8 @@ function setMode(m) {
     // Neuer Einsatz mit Adresse: beim ersten Öffnen der Karte gleich die Suche anbieten
     const ask = autoSearch && !S.e?.map.center;
     openMap();
-    if (ask) setTimeout(() => $('#mapCtl [data-act=search]')?.click(), 400);
+    // automatisch zum Einsatzort springen; nur wenn nichts gefunden wird, die Suche öffnen
+    if (ask) locateEinsatz(S.e.ort).then(ok => { if (!ok && document.body.dataset.mode === 'map') $('#mapCtl [data-act=search]')?.click(); });
     autoSearch = false;
   }
   else if (m === 'floor') openFloor();
@@ -646,7 +647,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '42';
+export const APP_VERSION = '43';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
