@@ -30,6 +30,10 @@ function sectionOf(line) {
 }
 // "Bezeichnung : Wert" – Trennzeichen wird oft als ı, 1, |, ! oder ; gelesen
 function splitLabel(line) {
+  // Lesefehler in der Bezeichnung: „0rt“, „Stra8e“, „5traße“ – nur im vorderen Teil vor dem Trenner korrigieren
+  const c = line.match(/^([0-9A-Za-zÄÖÜäöüß.\- ]{2,18}?)(\s*[:;|ı!]|\s*[.,](?=\s{2,}))/);
+  if (c && /\d/.test(c[1]) && /[A-Za-z]{2}/.test(c[1])) line = c[1].replace(/0/g, 'O').replace(/8/g, 'ß').replace(/5/g, 'S').replace(/1/g, 'l') + ':' + line.slice(c[0].length);
+  else if (c && /[.,]$/.test(c[2])) line = c[1] + ':' + line.slice(c[0].length);
   const m = line.match(/^([A-Za-zÄÖÜäöüß.\- /]{3,18}?)(?:\s*[:;|ı!1]|\s+3)\s+(.*)$/) || line.match(/^([A-Za-zÄÖÜäöüß.\-]{3,16})\s{2,}(.*)$/);
   if (!m) return null;
   const key = norm(m[1]); let best = null, bs = 0;
@@ -44,7 +48,7 @@ const clean = s => String(s || '').replace(/\s+/g, ' ').replace(/^[\s:;|ı.,-]+|
 
 export function parseAlarmFax(text) {
   const out = { nr: '', schlagwort: '', stichwort: '', strasse: '', ort: '', objekt: '', mitteiler: '', einsatzmittel: '', bemerkung: '', prio: '' };
-  let sec = 'kopf', mittel = [], bem = [], koord = [], kNext = false;
+  let sec = 'kopf', mittel = [], bem = [], koord = [], kNext = false, fbOrt = '', fbStr = '';
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.replace(/\s+$/, ''); if (!line.trim()) continue;
     const s = sectionOf(line.trim()); if (s) { sec = s; kNext = false; continue; }
@@ -57,6 +61,10 @@ export function parseAlarmFax(text) {
       if (name && !/^(name|alarm|gef|ger)/i.test(name)) { mittel.push(name.replace(/\s*\/\s*/g, '/')); continue; }
     }
     const kv = splitLabel(line.trim());
+    // Ort ohne lesbare Bezeichnung: Postleitzahl + Ortsname (nicht im Kopf/Mitteiler, keine Telefonnummer)
+    const plz = !kv && sec !== 'kopf' && sec !== 'mitteiler' && line.match(/\b([0-9]{5})\s+([A-ZÄÖÜ][a-zäöüß]{2,}[^,;]*)/);
+    if (plz && !fbOrt) fbOrt = clean(plz[1] + ' ' + plz[2].split(/\s+[-–]\s+/)[0]);
+    if (!kv && sec === 'ort' && !fbStr && /(stra(ß|ss|b)e|str\.|weg|platz|gasse|ring|allee|\bSt\s?\d)/i.test(line) && !plz) fbStr = clean(line.replace(/^\S{0,9}\s*[:;.,]?\s+/, '').replace(/\s+Haus\S*\s*[:;|ı!.,]?\s*/i, ' '));
     if (sec === 'bemerkung' && !kv) { if (!junk(line)) bem.push(line.trim()); continue; }
     if (!kv) continue;
     const [k, v0] = kv; let v = clean(v0);
@@ -84,6 +92,7 @@ export function parseAlarmFax(text) {
   if (!out.stichwort) { const m = out.schlagwort.match(/^([A-Z]{1,4}\s?\d{1,2})\b/); if (m) out.stichwort = m[1]; }
   out.einsatzmittel = [...new Set(mittel)].join(', ');
   out.bemerkung = bem.join(' ');
+  out.ort ||= fbOrt; out.strasse ||= fbStr;
   if (koord.length) { out.koordText = clean(koord.join(' ')); out.koord = parseKoord(out.koordText); }
   return out;
 }
