@@ -195,15 +195,54 @@ async function getWorker(progress) {
   return worker;
 }
 // Foto aufbereiten: verkleinern/vergrößern auf ~2200 px Breite, Graustufen, Kontrast
-async function prepare(file) {
+// Papier im Foto finden: größte helle, farbarme Fläche; liefert Ausschnitt und Maske (Zeilenspannen) oder null
+function findPaper(full) {
+  const gw = 160, gh = Math.max(8, Math.round(full.height * gw / full.width));
+  const c = document.createElement('canvas'); c.width = gw; c.height = gh;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(full, 0, 0, gw, gh);
+  const d = x.getImageData(0, 0, gw, gh).data, n = gw * gh, L = new Float32Array(n), Sa = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b); L[i] = 0.299 * r + 0.587 * g + 0.114 * b; Sa[i] = mx ? (mx - mn) / mx : 0; }
+  const sorted = Float32Array.from(L).sort(), top = sorted[Math.floor(n * 0.97)], thr = top * 0.72;
+  const ok = new Uint8Array(n); for (let i = 0; i < n; i++) ok[i] = L[i] >= thr && Sa[i] < 0.28 ? 1 : 0;
+  // Buchstaben im Papier sind bei dieser Auflösung nur graue Flecken: kleine Lücken schließen
+  const lab = new Int32Array(n).fill(-1); let best = -1, bestN = 0, id = 0;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (!ok[s0] || lab[s0] >= 0) continue;
+    const st = [s0]; lab[s0] = id; let cnt = 0;
+    while (st.length) { const p = st.pop(); cnt++; const px = p % gw, py = (p / gw) | 0;
+      for (const q of [px > 0 ? p - 1 : -1, px < gw - 1 ? p + 1 : -1, py > 0 ? p - gw : -1, py < gh - 1 ? p + gw : -1]) if (q >= 0 && ok[q] && lab[q] < 0) { lab[q] = id; st.push(q); } }
+    if (cnt > bestN) { bestN = cnt; best = id; } id++;
+  }
+  if (bestN < n * 0.08 || bestN > n * 0.9) return null;   // kein klares Blatt oder Blatt füllt ohnehin das Bild
+  const L0 = new Int32Array(gh).fill(gw), R0 = new Int32Array(gh).fill(-1);
+  let x0 = gw, x1 = -1, y0 = gh, y1 = -1;
+  for (let i = 0; i < n; i++) if (lab[i] === best) { const px = i % gw, py = (i / gw) | 0; L0[py] = Math.min(L0[py], px); R0[py] = Math.max(R0[py], px); x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+  if ((x1 - x0) * (y1 - y0) > n * 0.92) return null;
+  const sc = full.width / gw, m = 1;   // eine Rasterzelle Rand
+  const R = { x: Math.max(0, (x0 - m) * sc), y: Math.max(0, (y0 - m) * sc) };
+  R.w = Math.min(full.width, (x1 + 1 + m) * sc) - R.x; R.h = Math.min(full.height, (y1 + 1 + m) * sc) - R.y;
+  R.inside = (fx, fy) => { const py = Math.min(gh - 1, Math.max(0, (fy / sc) | 0)), px = fx / sc;
+    for (let j = Math.max(0, py - 1); j <= Math.min(gh - 1, py + 1); j++) if (R0[j] >= 0 && px >= L0[j] - 1 && px <= R0[j] + 2) return true; return false; };
+  return R;
+}
+async function prepare(file, soft = false, rot = 0) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(async () => {
     const url = URL.createObjectURL(file);
     try { return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); } finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
   });
-  const W0 = bmp.width, H0 = bmp.height, k = Math.min(3, 2200 / W0);
-  const cv = document.createElement('canvas'); cv.width = Math.round(W0 * k); cv.height = Math.round(H0 * k);
+  // rot: Bild drehen (falls die Kamera die Ausrichtung nicht mitliefert oder das Fax quer fotografiert wurde)
+  const side = rot % 180 !== 0, k0 = Math.min(1, 4000 / Math.max(bmp.width, bmp.height));
+  const full = document.createElement('canvas'); full.width = Math.round((side ? bmp.height : bmp.width) * k0); full.height = Math.round((side ? bmp.width : bmp.height) * k0);
+  const fx = full.getContext('2d', { willReadFrequently: true }); fx.imageSmoothingQuality = 'high';
+  fx.translate(full.width / 2, full.height / 2); fx.rotate(rot * Math.PI / 180);
+  const dw = side ? full.height : full.width, dh = side ? full.width : full.height;
+  fx.drawImage(bmp, -dw / 2, -dh / 2, dw, dh); fx.setTransform(1, 0, 0, 1, 0, 0);
+  // Nur das Papier lesen: Tisch (Holzmaserung), Hülle, Hintergrund werden sonst als Buchstabensalat gelesen
+  const pap = findPaper(full), R = pap || { x: 0, y: 0, w: full.width, h: full.height };
+  const k = Math.min(3, (soft ? 1500 : 2200) / R.w);
+  const cv = document.createElement('canvas'); cv.width = Math.round(R.w * k); cv.height = Math.round(R.h * k);
   const cx = cv.getContext('2d', { willReadFrequently: true });
-  cx.imageSmoothingQuality = 'high'; cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  cx.imageSmoothingQuality = 'high'; cx.drawImage(full, R.x, R.y, R.w, R.h, 0, 0, cv.width, cv.height);
   // Schatten und ungleichmäßige Beleuchtung ausgleichen: Helligkeit durch den örtlichen Papierton teilen
   const bw = Math.max(8, Math.round(cv.width / 40)), bh = Math.max(8, Math.round(cv.height / 40));
   const sm = document.createElement('canvas'); sm.width = bw; sm.height = bh;
@@ -223,7 +262,8 @@ async function prepare(file) {
       const fx = Math.min(bw - 1.001, Math.max(0, (x + 0.5) * bw / W - 0.5)), x0 = fx | 0, tx = fx - x0, o = y0 * bw + x0;
       const bg = (P[o] * (1 - tx) + P[o + 1] * tx) * (1 - ty) + (P[o + bw] * (1 - tx) + P[o + bw + 1] * tx) * ty;
       const i = (y * W + x) * 4, l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = Math.max(0, Math.min(255, (l / bg * 255 - 70) * 1.5)); d[i] = d[i + 1] = d[i + 2] = v;
+      if (pap && !pap.inside((x / W) * R.w + R.x, (y / H) * R.h + R.y)) { d[i] = d[i + 1] = d[i + 2] = 255; continue; }
+      const v = soft ? Math.max(0, Math.min(255, (l / bg * 255 - 40) * 1.2)) : Math.max(0, Math.min(255, (l / bg * 255 - 70) * 1.5)); d[i] = d[i + 1] = d[i + 2] = v;
     }
   }
   cx.putImageData(id, 0, 0);
@@ -233,8 +273,17 @@ export async function readFaxImage(file, progress) {
   busy = true;
   try {
     const [w, cv] = await Promise.all([getWorker(progress), prepare(file)]);
-    const r = await w.recognize(cv);
-    return r.data.text;
+    let best = (await w.recognize(cv)).data.text, bq = faxQuality(best);
+    if (faxReadable(bq)) return best;
+    // Weitere Versuche: gedreht (Kamera liefert Ausrichtung nicht/Fax quer fotografiert), dann weichere Aufbereitung
+    const tries = [[false, 90], [false, 270], [true, 0], [false, 180]];
+    for (let i = 0; i < tries.length; i++) {
+      progress?.({ status: 'recognizing text', progress: (i + 1) / (tries.length + 1), retry: true });
+      const t = (await w.recognize(await prepare(file, ...tries[i]))).data.text, q = faxQuality(t);
+      if (q.labels > bq.labels || (q.labels === bq.labels && q.junk < bq.junk)) { best = t; bq = q; }
+      if (faxReadable(q)) break;
+    }
+    return best;
   } finally { busy = false; }
 }
 // Erkennung im Hintergrund vorbereiten (lädt einmalig ~5 MB, danach offline verfügbar)
@@ -245,3 +294,22 @@ export async function preload() {
   try { const w = await getWorker(); if (w === worker && !busy) { worker = null; await w.terminate(); } } catch { worker = null; }
 }
 let busy = false;
+
+// ---------------------------------------------------------------- Plausibilität
+// Lesefehler-Müll erkennen („N AA BELLE AWUM X \ ag EN EU nn“): viele Kurzfragmente, kaum Feldbezeichnungen
+const TOK = s => String(s || '').split(/\s+/).filter(Boolean);
+const OK2 = /^(Nr\.?|am|an|im|in|zu|de|St\.?|VU|RD|NA|BMA|BMZ|THL|ABC|RTW|KTW|NEF|HLF|LF|TLF|DLK|ELW|MTW|RW|GW|KdoW|PKW|LKW|OG|EG|UG|DG|KG|ÜH|UH|WH)$/;
+const shortJunk = (t, i, a) => /^[\\|_~^`´]+$/.test(t) || (/^\p{L}{1,2}\.?$/u.test(t) && !OK2.test(t) && !(/^\p{Lu}$/u.test(t) && /^\d/.test(a[i + 1] || '')));
+export function junkShare(v) {
+  const toks = TOK(v).filter(t => !/^[-–—\/,.:;()#]+$/.test(t)); if (!toks.length) return 0;
+  return toks.filter(shortJunk).length / toks.length;
+}
+export function faxQuality(text) {
+  const lines = String(text || '').split(/\n/).map(l => l.trim()).filter(Boolean);
+  let labels = 0;
+  for (const l of lines) if (sectionOf(l) || splitLabel(l)) labels++;
+  return { labels, junk: junkShare(lines.join(' ')) };
+}
+export const faxReadable = q => q.labels >= 3 && q.junk < 0.35;
+// Einzelne Felder: unplausible Werte verwerfen statt Müll einzutragen
+export const fieldOk = v => !v || (junkShare(v) <= 0.25 && !/[\\|]/.test(v));
