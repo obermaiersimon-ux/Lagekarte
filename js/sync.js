@@ -3,6 +3,7 @@
 // live per Broadcast an die anderen Geräte und dauerhaft in einer einzigen Tabelle.
 import { S, saveEinsatz, emit, prefs, savePrefs, blankFloor, hooks } from './state.js';
 import { uid, toast, sheet, esc, $ } from './util.js';
+import * as E2E from './e2e.js';
 
 export const SQL = `-- Lagekarte: einmalig im Supabase SQL Editor ausführen
 -- Geräte melden sich anonym an; Zugriff nur für freigegebene Geräte einer Einheit.
@@ -21,7 +22,7 @@ create table if not exists public.lk_items (
   unit text not null references public.lk_units(id) on delete cascade,
   room text not null, id text not null, kind text not null, data jsonb,
   u bigint not null, deleted boolean not null default false,
-  primary key (room, id));
+  primary key (unit, room, id));
 create index if not exists lk_items_unit on public.lk_items(unit);
 alter table public.lk_units enable row level security;
 alter table public.lk_members enable row level security;
@@ -48,6 +49,9 @@ language plpgsql security definer set search_path = public as $$
 declare v_id text := substr(lk_key(), 1, 12); v_f text := lk_key(); v_g text := lk_key();
 begin
   if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
+  -- Nur die erste Einheit darf jeder anlegen, weitere nur ein Stammgerät (verhindert Missbrauch des Projekts)
+  if exists (select 1 from lk_units) and not exists (select 1 from lk_members where uid = auth.uid() and role = 'fixed' and status = 'ok')
+    then raise exception 'Neue Einheiten kann nur ein Stammgerät anlegen'; end if;
   insert into lk_units (id, name, fixed_key, guest_key) values (v_id, p_name, v_f, v_g);
   insert into lk_members (unit, uid, name, role, status) values (v_id, auth.uid(), p_dev, 'fixed', 'ok');
   return json_build_object('id', v_id, 'name', p_name, 'fixed_key', v_f, 'guest_key', v_g);
@@ -60,10 +64,11 @@ begin
   if auth.uid() is null then raise exception 'nicht angemeldet'; end if;
   select * into un from lk_units where id = p_unit;
   if not found then raise exception 'Einheit unbekannt'; end if;
+  select * into m from lk_members where unit = p_unit and uid = auth.uid();
   if p_key = un.fixed_key then v_role := 'fixed';
   elsif p_key = un.guest_key then v_role := 'guest';
+  elsif found and m.status = 'ok' then v_role := m.role;   -- schon freigegeben: erneuerte Links trennen das Gerät nicht
   else raise exception 'Link ungültig oder erneuert'; end if;
-  select * into m from lk_members where unit = p_unit and uid = auth.uid();
   if not found then
     insert into lk_members (unit, uid, name, role, status)
     values (p_unit, auth.uid(), p_dev, v_role, case when v_role = 'fixed' then 'ok' else 'pending' end);
@@ -81,6 +86,7 @@ create or replace function public.lk_set_member(p_unit text, p_uid uuid, p_statu
 language plpgsql security definer set search_path = public as $$
 begin
   if not lk_fixed(p_unit) then raise exception 'Nur Stammgeräte dürfen freigeben'; end if;
+  if p_status not in ('ok', 'pending', 'blocked') then raise exception 'Status ungültig'; end if;
   if p_uid = auth.uid() then raise exception 'Eigenes Gerät nicht änderbar'; end if;
   update lk_members set status = p_status, updated = now() where unit = p_unit and uid = p_uid;
 end $$;
@@ -224,7 +230,7 @@ export async function connect(e) {
   try { sb = await api(); } catch (err) { return setState('err', err.message || 'Anmeldung fehlgeschlagen'); }
   if (eid !== e.id) return;
   chan = sb.channel(`lk:${unit}:${room}`, { config: { private: true, broadcast: { self: false }, presence: { key: uid() } } });
-  chan.on('broadcast', { event: 'rows' }, ({ payload }) => receive(payload.rows));
+  chan.on('broadcast', { event: 'rows' }, ({ payload }) => receiveSealed(payload.rows));
   chan.on('presence', { event: 'sync' }, () => { peers = Object.keys(chan.presenceState()).length; badge(); });
   chan.subscribe(st => { if (st === 'SUBSCRIBED') chan.track({ t: Date.now() }).catch(() => {}); });
   await pull();
@@ -242,7 +248,12 @@ async function pull(ids) {
   if (ids) q = q.in('id', ids);
   const { data, error } = await q;
   if (error) { setState('err', error.message); scheduleRetry(); return; }
-  receive(data, true);
+  await receiveSealed(data, true);
+}
+async function receiveSealed(rows, fromDb = false) {
+  const { rows: plain, bad } = await E2E.openRows(rows);
+  if (bad) setState('err', 'Daten nicht lesbar – Schlüssel der Einheit passt nicht');
+  receive(plain, fromDb);
 }
 
 function receive(rows, fromDb = false) {
@@ -288,12 +299,15 @@ async function push() {
   }
   for (const k of Object.keys(hashes)) if (!its.has(k) && hashes[k][0] !== 'x') rows.push({ unit, room, id: k, kind: 'del', data: null, u: now, deleted: true, _h: 'x' });
   if (!rows.length) return setState('ok');
-  const { error } = await sb.from('lk_items').upsert(rows.map(({ _h, ...r }) => r));
+  let sealed;
+  try { sealed = await Promise.all(rows.map(async ({ _h, ...r }) => ({ ...r, data: await E2E.seal(r.data) }))); }
+  catch (err) { setState('err', err.message); return; }
+  const { error } = await sb.from('lk_items').upsert(sealed);
   if (error) { setState(navigator.onLine === false ? 'offline' : 'err', error.message); scheduleRetry(); return; }
   for (const r of rows) hashes[r.id] = [r._h, r.u];
   saveHashes();
   // Live an die anderen Geräte – große Teile nur als Hinweis
-  const live = rows.map(({ _h, room: _r, unit: _u, ...r }) => (JSON.stringify(r.data || '').length > BROADCAST_MAX ? { id: r.id, u: r.u, ref: true } : r));
+  const live = sealed.map(({ room: _r, unit: _u, ...r }) => (JSON.stringify(r.data || '').length > BROADCAST_MAX ? { id: r.id, u: r.u, ref: true } : r));
   for (let i = 0; i < live.length; i += 20) chan?.send({ type: 'broadcast', event: 'rows', payload: { rows: live.slice(i, i + 20) } }).catch(() => {});
   setState('ok');
 }
@@ -348,10 +362,12 @@ export async function join(code, unitId, openFn) {
   const { data, error } = await c.from('lk_items').select('id,kind,data,u,deleted').eq('room', code);
   if (error) return toast('Fehler: ' + error.message, 5000);
   if (!data.length) return toast('Einsatz noch nicht verfügbar – bitte gleich erneut versuchen', 4000);
+  const { rows: plain, bad } = await E2E.openRows(data);
+  if (bad || !plain.length) return toast('Einsatzdaten nicht lesbar – bitte über einen aktuellen Einladungslink neu beitreten', 6000);
   const e = { v: 1, id: uid(), title: 'Einsatz', ort: '', stichwort: '', created: Date.now(), updated: Date.now(),
     map: { center: null, zoom: null, base: 'hybrid', objects: [] }, log: [], floors: [], sync: { room: code, unit: unitId } };
   const hs = {};
-  for (const r of data) { applyRow(e, r); hs[r.id] = [r.deleted ? 'x' : H(r.data), r.u]; }
+  for (const r of plain) { applyRow(e, r); hs[r.id] = [r.deleted ? 'x' : H(r.data), r.u]; }
   finish(e);
   saveEinsatz(e);
   localStorage.setItem('lk:sync:' + e.id, JSON.stringify(hs));

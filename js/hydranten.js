@@ -62,17 +62,19 @@ export async function ensure(b) {
   } catch { return false; } finally { busy = false; }
 }
 // Schnellabfrage nur im Nahbereich des Einsatzorts (kleine Anfrage = schnelle Antwort), läuft vor dem großen Gebiet
-const NEAR_R = 200, nearBusy = new Set();
+// Position auf ca. 200 m gerundet (der Dienst erfährt nicht die genaue Einsatzadresse), Radius entsprechend größer
+const NEAR_R = 350, NEAR_GRID = 0.002, nearBusy = new Set();
 export async function near(ll) {
   if (!ll || navigator.onLine === false) return false;
   const d = load(); d.near ||= {};
-  const k = `${ll[0].toFixed(4)},${ll[1].toFixed(4)}`;
+  ll = [Math.round(ll[0] / NEAR_GRID) * NEAR_GRID, Math.round(ll[1] / NEAR_GRID) * NEAR_GRID];
+  const k = `${ll[0].toFixed(3)},${ll[1].toFixed(3)}`;
   if (nearBusy.has(k) || (d.near[k] && Date.now() - d.near[k].t < MAX_AGE)) return false;
   const c = d.cells[ck(Math.floor(ll[0] / CELL), Math.floor(ll[1] / CELL))];
   if (c && Date.now() - c.t < MAX_AGE) return false;   // Gebiet schon vollständig da
   nearBusy.add(k);
   try {
-    const els = await query(`[out:json][timeout:10];${SEL}(around:${NEAR_R},${ll[0].toFixed(6)},${ll[1].toFixed(6)});out body;`, 8000);
+    const els = await query(`[out:json][timeout:10];${SEL}(around:${NEAR_R},${ll[0].toFixed(3)},${ll[1].toFixed(3)});out body;`, 8000);
     if (!els) return false;
     d.near[k] = { t: Date.now(), h: els.filter(el => el.lat != null).map(pack) };
     const ks = Object.keys(d.near); if (ks.length > 50) ks.sort((a, b) => d.near[a].t - d.near[b].t).slice(0, ks.length - 50).forEach(x => delete d.near[x]);
