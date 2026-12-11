@@ -1,5 +1,5 @@
 import { S, saveEinsatz, listEinsaetze, loadEinsatz, createEinsatz, deleteEinsatz, importEinsatz, setCurrent, onChange, undo, redo, commit, persist, prefs, savePrefs } from './state.js';
-import { openMap, locateEinsatz, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
+import { openMap, locateEinsatz, navDlg, render as renderMap, exportMap, resizeMap, timelineEntries, vehicleDlg, mapReportBlob } from './mapmode.js';
 import { openFloor, render as renderFloor, exportFloorDlg, floorsReportBlob } from './floormode.js';
 import { renderForces, renderRadio, totals as forceTotals, stText, poolCount, radioSVG, sectionsOf, STATUS, forceLabel, TYPES, radioReportBlob } from './kraefte.js';
 import { renderWeather, refreshWeather, windText, windArrow, dirName, weatherLine } from './wetter.js';
@@ -234,7 +234,7 @@ function applyFax(e, r) {
   pendingFax = { id: e.id, data: r };
   e.alarm = { prio: r.prio || '', nr: r.nr || '', schlagwort: r.schlagwort || '', stichwort: r.stichwort || '', strasse: r.strasse || '', ort: r.ort || '', objekt: r.objekt || '', einsatzmittel: r.einsatzmittel || '', alarm: fmtDateTime(e.created) };
   // Koordinaten aus dem Fax: Karte gleich auf den Einsatzort stellen (keine Adresssuche nötig)
-  if (r.koord) { e.alarm.koord = r.koordText || ''; e.map.center = [+r.koord.lat.toFixed(6), +r.koord.lng.toFixed(6)]; e.map.zoom = 18; }
+  if (r.koord) { e.alarm.koord = r.koordText || ''; e.map.center = [+r.koord.lat.toFixed(6), +r.koord.lng.toFixed(6)]; e.map.zoom = 18; e.ziel = [...e.map.center]; }
   // Alarmierte Einsatzmittel landen als „Anfahrt“ im Pool der Funkskizze
   e.forces ||= [];
   for (const name of String(r.einsatzmittel || '').split(/\s*,\s*/).filter(Boolean)) {
@@ -406,7 +406,7 @@ function renderMenu() {
     <div class="menu-head">
       <div><h2>${esc(e.title)}</h2><p>${esc([e.stichwort, e.ort].filter(Boolean).join(' · ') || 'Kein Einsatzort eingetragen')}</p>
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
-      <div class="menu-head-btns"><button class="btn" data-menu="meta">Einsatzdaten</button>
+      <div class="menu-head-btns"><button class="btn" data-menu="nav">${ICON.nav} Navigation</button><button class="btn" data-menu="meta">Einsatzdaten</button>
       ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>'}</div></div>
     <div class="tiles">${tiles.filter(([m]) => allowed(m === 'plans' || m === 'log' ? 'map' : m)).map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
     ${allowed('map') ? `<div class="tiles small">
@@ -420,6 +420,7 @@ $('#menuView').addEventListener('click', e => {
   const a = e.target.closest('[data-menu]')?.dataset.menu;
   if (a === 'meta') editMeta();
   if (a === 'level') levelDlg();
+  if (a === 'nav') navDlg();
   if (a === 'rec') recordDlg();
   if (a === 'plans') planLibDlg();
   if (a === 'close') closeEinsatz();
@@ -566,7 +567,7 @@ function editMeta() {
       <label>Zusatz (z. B. Alarmstufe, Einsatznummer)<input class="input" name="stichwort" value="${esc(e.stichwort || '')}"></label></form>`,
     buttons: [{ label: 'Abbrechen' }, { label: 'Speichern', cls: 'primary', onClick: api => {
       const f = new FormData(api.body.querySelector('form'));
-      commit(x => { x.title = f.get('title').trim() || x.title; x.ort = f.get('ort').trim(); x.stichwort = f.get('stichwort').trim(); });
+      commit(x => { x.title = f.get('title').trim() || x.title; if (x.ort !== f.get('ort').trim()) x.ziel = null; x.ort = f.get('ort').trim(); x.stichwort = f.get('stichwort').trim(); });
     } }],
   });
 }
@@ -647,7 +648,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '45';
+export const APP_VERSION = '47';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
