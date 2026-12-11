@@ -221,10 +221,11 @@ function setMode(m) {
   else if (m === 'floor') openFloor();
   else if (m === 'forces') renderForces();
   else if (m === 'afs') renderAfsView();
+  else if (m === 'afsdone') { AFS.renderAfsDone(); AFS.wireAfs(geocode); }
   else if (m === 'radio') renderRadio();
   else if (m === 'doku') openDoku();
   else if (m === 'weather') { renderWeather(); if (Date.now() - (S.e?.weather?.t || 0) > 10 * 60e3) refreshWeather(false); }
-  else { openMap(); openFloor(); renderPresent(); }
+  else { openMap(); openFloor(); renderPresent(); if (S.e?.afs && Date.now() - (S.e.weather?.t || 0) > 10 * 60e3) refreshWeather(false); }
 }
 
 // ---------------------------------------------------------------- Alarmfax beim Einsatzstart
@@ -350,7 +351,7 @@ const LEVELS = {
   karte: { n: 2, name: 'Lagekarte', sub: 'Lagekarte mit Grundriss, Feuerwehrplänen, Einsatzverlauf und Doku' },
   gross: { n: 3, name: 'Große Lage', sub: 'Alles: zusätzlich Kräfte, Funkskizze, Wetter und Präsentation' },
 };
-const MODE_LV = { afs: 1, menu: 1, doku: 1, map: 2, floor: 2, forces: 3, radio: 3, weather: 3, present: 3 };
+const MODE_LV = { afs: 1, afsdone: 1, menu: 1, doku: 1, map: 2, floor: 2, forces: 3, radio: 3, weather: 3, present: 3 };
 function lvOf(e) { return LEVELS[e?.level] ? e.level : 'gross'; }
 function newLevel() { return LEVELS[prefs.level] ? prefs.level : 'karte'; }
 const allowed = m => (MODE_LV[m] || 1) <= LEVELS[lvOf(S.e)].n;
@@ -399,6 +400,7 @@ const TILE_ICONS = {
   doku: TI('<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 13h8M8 17h5"/><circle cx="15.5" cy="16.5" r="0"/>'),
   present: TI('<rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 4v13M8 21h8M12 17v4"/>'),
   plans: TI('<path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><rect x="7" y="11" width="10" height="7"/><path d="M7 14h5v4"/>'),
+  afsdone: TI('<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>'),
   log: TI('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
   rec: TI('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>'),
 };
@@ -411,10 +413,11 @@ function renderMenu() {
   const pool = poolCount(), last = e.log[e.log.length - 1];
   const start = e.created, dur = Math.max(0, Math.round((Date.now() - start) / 60000));
   const tiles = [
-    ...(e.afs ? [['afs', 'Einsatzstellen', (() => { const j = e.jobs || [], o = j.filter(x => x.status !== 'erledigt').length; return `${j.length} gesamt · ${o} offen · ${AFS.vehicles().length} Fahrzeuge`; })(), '#1b3360']] : []),
+    ...(e.afs ? [['afs', 'Einsatzstellen', (() => { const c = AFS.jobCounts(e); return `${c.open} nicht bearbeitet · ${c.run} laufend · ${AFS.vehicles().length} Fahrzeuge`; })(), '#1b3360'],
+      ['afsdone', 'Abgeschlossen', `${AFS.jobCounts(e).done} Einsätze mit Kurzbericht`, '#2e9e4f']] : []),
     ['map', 'Lagekarte', `${veh} Zeichen · Grundriss ${e.floors.length} Geschoss${e.floors.length === 1 ? '' : 'e'}${rooms.length ? `, ${done}/${rooms.length} Räume durchsucht` : ''}`, '#c8102e'],
-    ['forces', 'Kräfte', t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
-    ['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623'],
+    ['forces', 'Kräfte', e.afs ? `${AFS.crewTotal(e)} Einsatzkräfte · ${AFS.vehicles().length} Fahrzeuge` : t.all ? `Stärke ${stText(t.s)}${t.pa ? ` · PA ${t.pa}` : ''}` : 'Noch keine Einheiten', '#0a84ff'],
+    ...(e.afs ? [] : [['radio', 'Funkskizze', `${(e.sections || []).length} Abschnitt${(e.sections || []).length === 1 ? '' : 'e'}${pool ? ` · ${pool} nicht verteilt` : ''}`, '#f5a623']]),
     ['weather', 'Wetter', e.weather?.cur ? `Wind ${windText(e.weather).replace(/ \(\d+°\)/, '').replace(/ \(Bft \d+\)/, '')}` : 'Wind, Temperatur, Warnungen', '#0057b8'],
     ['doku', 'Dokumentation', 'Fotos, Einsatztagebuch, Messprotokoll', '#5b21b6'],
     ['present', 'Präsentation', 'Alles auf einen Blick für den großen Bildschirm', '#34c759'],
@@ -459,11 +462,12 @@ function renderPresent() {
     + (e.stichwort ? `<span class="pm">${esc(e.stichwort)}</span>` : '')
     + (e.ort ? `<span class="pm">${esc(e.ort)}</span>` : '')
     + (start ? `<span class="pm">seit ${hhmm(start)} (${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min)</span>` : '')
-    + (() => { const t = forceTotals(e); return t.n ? `<span class="pm">Stärke <b>${stText(t.s)}</b>${t.pa ? ` · PA ${t.pa}` : ''}</span>` : ''; })()
+    + (e.afs ? (() => { const c = AFS.jobCounts(e); return `<span class="pm">Einsatzstellen <b>${c.open + c.run}</b> offen · <b>${c.done}</b> abgeschlossen</span><span class="pm">Einsatzkräfte <b>${AFS.crewTotal(e)}</b></span>`; })() : '')
+    + (e.afs ? '' : (() => { const t = forceTotals(e); return t.n ? `<span class="pm">Stärke <b>${stText(t.s)}</b>${t.pa ? ` · PA ${t.pa}` : ''}</span>` : ''; })())
     + (e.weather?.cur && !v ? `<span class="pm">Wind ${esc(windText(e.weather).replace(/ \(\d+°\)/, ''))}</span>` : '')
     + (v ? viewBar() : '<button class="btn small" data-rec="list">Aufzeichnungen</button>')
     + `<span class="pc">${hhmm(v ? v.t : Date.now())}</span>`;
-  renderPresPanels(rows);
+  if (e.afs) renderPresAfs(rows); else renderPresPanels(rows);
   const last = rows.slice(-5).reverse();
   $('#presLog').innerHTML = last.length ? `<h4>${v ? 'Meldungen bis ' + hhmm(v.t) : 'Letzte Meldungen'}</h4>` + last.map(r => `<div class="pr"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('') : '';
 }
@@ -491,6 +495,26 @@ function renderPresPanels(rows) {
     <h3>${v ? 'Meldungen bis ' + hhmm(v.t) : 'Letzte Meldungen'}</h3>
     <div class="pp-scroll">${rows.slice(-10).reverse().map(r => `<div class="pp-log"><b>${hhmm(r.t)}</b><span>${esc(r.text)}</span></div>`).join('')}</div>`;
 }
+// AFS-Lage: Lagekarte groß, daneben Einsatzstellen (Zahlen + offene nach Priorität), Kräfte, Wetter mit Verlauf der nächsten Stunden
+function renderPresAfs(rows) {
+  const e = S.e, c = AFS.jobCounts(e), vs = AFS.vehicles(), crew = AFS.crewTotal(e);
+  const open = (e.jobs || []).filter(j => j.status !== 'erledigt').sort((a, b) => (a.status !== 'offen') - (b.status !== 'offen') || AFS.prioOf(a) - AFS.prioOf(b) || a.nr - b.nr);
+  $('#presRadio').innerHTML = `<h3>Einsatzstellen</h3>
+    <div class="pp-nums"><div><b style="color:#c8102e">${c.open}</b><span>nicht bearbeitet</span></div><div><b style="color:#f08c00">${c.run}</b><span>laufend</span></div><div><b style="color:#2e9e4f">${c.done}</b><span>abgeschlossen</span></div></div>
+    <div class="pp-scroll">${open.map(j => `<div class="pp-job"><i style="background:${AFS.PRIO[AFS.prioOf(j)].c}"></i><b>${String(j.nr).padStart(3, '0')}</b><span>${esc(j.title || '')}<small>${esc(j.adr || '')}</small></span><em>${j.status === 'offen' ? 'offen' : esc(j.vehName || '')}</em></div>`).join('') || '<p class="muted">Keine offenen Einsatzstellen.</p>'}</div>`;
+  const byF = n => vs.filter(v => AFS.dispFms(v) === n).length;
+  $('#presForces').innerHTML = `<h3>Kräfte</h3>
+    <div class="pp-big"><b>${crew}</b><span>Einsatzkräfte · ${vs.length} Fahrzeug${vs.length === 1 ? '' : 'e'}</span></div>
+    <div class="pp-fms">${Object.keys(AFS.FMS).map(n => `<div style="--c:${AFS.FMS[n].c};--on:${AFS.FMS[n].on || '#fff'}"><b>${n}</b><span>${AFS.FMS[n].name}</span><em>${byF(+n)}</em></div>`).join('')}</div>`;
+  const wx = e.weather, cu = wx?.cur, hrs = (wx?.hours || []).filter(h => h.t >= Date.now() - 30 * 60e3).slice(0, 8);
+  $('#presSide').innerHTML = `<h3>Wetter</h3>${cu ? `<div class="pp-wx">${windArrow(86, cu.wdir)}<div><b>${dirName(cu.wdir)} ${cu.wspd ?? '–'} km/h</b><span>Böen ${cu.gust ?? '–'} km/h${cu.temp != null ? ' · ' + String(cu.temp).replace('.', ',') + ' °C' : ''}${cu.cond ? ' · ' + esc(cu.cond) : ''}</span><small>Stand ${hhmm(wx.obs || wx.t)}</small></div></div>
+      ${(wx.alerts || []).slice(0, 2).map(a => `<div class="pp-alert">${esc(a.head || a.ev)}</div>`).join('')}` : '<p class="muted">Noch keine Wetterdaten – unter „Wetter“ abrufen.</p>'}
+    ${hrs.length ? `<h3>Nächste Stunden</h3><table class="pp-hours"><tr>${hrs.map(h => `<th>${hhmm(h.t)}</th>`).join('')}</tr>
+      <tr>${hrs.map(h => `<td><span class="mini-arrow" style="display:inline-block;transform:rotate(${(h.wdir ?? 0) + 180}deg)">↑</span> ${h.wspd ?? '–'}</td>`).join('')}</tr>
+      <tr>${hrs.map(h => `<td class="gust">${h.gust ?? '–'}</td>`).join('')}</tr>
+      <tr>${hrs.map(h => `<td class="rain">${String(h.prec ?? 0).replace('.', ',')}</td>`).join('')}</tr></table>
+      <small class="muted">Wind / Böen in km/h · Niederschlag in mm</small>` : ''}`;
+}
 bindViewBar($('#presBar'));
 recState.onView = snap => {
   if (snap && document.body.dataset.mode !== 'present') return setMode('present');
@@ -510,9 +534,10 @@ onChange(() => {
   renderForces(); renderRadio(); renderWeather(); renderMenu();
   renderPresent();
   if (md === 'afs') renderAfsView();
+  if (md === 'afsdone') AFS.renderAfsDone();
 });
 function renderAfsView() { AFS.renderAfs(); AFS.wireAfs(geocode); }
-window.addEventListener('lk:afs', () => { if (document.body.dataset.mode === 'afs') renderAfsView(); if (document.body.dataset.mode === 'forces') renderForces(); if (document.body.dataset.mode === 'menu') renderMenu(); });
+window.addEventListener('lk:afs', () => { if (document.body.dataset.mode === 'afs') renderAfsView(); if (document.body.dataset.mode === 'afsdone') AFS.renderAfsDone(); if (document.body.dataset.mode === 'present') renderPresent(); if (document.body.dataset.mode === 'forces') renderForces(); if (document.body.dataset.mode === 'menu') renderMenu(); });
 AFS.initAfs({ isHost: () => isHost(), pending: () => pendingCount(), approve: () => unitDlg(),
   readFax: async (file, prog) => bestFax(await readFaxImage(file, m => { if (m.status === 'recognizing text') prog(`Fax wird gelesen… ${Math.round(m.progress * 100)} %`); })) });
 
@@ -685,7 +710,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen;
 // auf der Startseite übernimmt die neue Version sofort, im Einsatz erst nach Freigabe
-export const APP_VERSION = '60';
+export const APP_VERSION = '61';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
