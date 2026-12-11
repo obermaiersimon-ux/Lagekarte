@@ -24,7 +24,7 @@ function showHome() {
   const list = listEinsaetze();
   $('#einsatzList').innerHTML = list.length ? list.map(e => `
     <li class="card" data-id="${e.id}">
-      <div class="card-main"><b>${esc(e.title)}${e.closed ? ' <span class="closed-chip">abgeschlossen</span>' : ''}</b><span>${esc(e.ort || '')}</span></div>
+      <div class="card-main"><b>${esc(e.title)}${e.closed ? ' <span class="closed-chip">abgeschlossen</span>' : ''}</b><span><span class="lv-chip">${LEVELS[lvOf(e)].name}</span> ${esc(e.ort || '')}</span></div>
       <div class="card-meta">${fmtDateTime(e.updated)}</div>
       <button class="icon-btn" data-act="more" aria-label="Optionen">${ICON.more}</button>
     </li>`).join('') : '<li class="empty">Noch keine Einsätze. Lege mit „Neuer Einsatz“ los.</li>';
@@ -65,12 +65,19 @@ $('#newBtn').addEventListener('click', async () => {
       <details><summary class="hint">Faxtext stattdessen einfügen</summary>
         <textarea class="input" name="fax" rows="4" placeholder="Faxtext einfügen…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
         <button type="button" class="btn small" data-a="fax">Daten übernehmen</button></details></div>
+    <div class="lv-pick"><span class="lv-pick-t">Umfang</span><div class="seg-row">${Object.entries(LEVELS).map(([k, l]) => `<label class="seg-btn${k === newLevel() ? ' on' : ''}"><input type="radio" name="level" value="${k}" ${k === newLevel() ? 'checked' : ''}>${lvBars(k)} ${l.name}</label>`).join('')}</div>
+      <div class="hint lv-sub">${LEVELS[newLevel()].sub}. Weitere Module kannst du jederzeit im Einsatz zuschalten.</div></div>
     <div class="hint">Angelegt am ${fmtDateTime(now)}${mode === 'new' ? ' · wird für alle Tablets der Einheit gestartet, dieses Tablet ist Host' : ''}</div></form>`;
   sheet({
     title: 'Neuer Einsatz', body,
     onOpen: api => {
       const st = api.body.querySelector('.fax-st'), fm = api.body.querySelector('form');
       warmUpFax();
+      fm.addEventListener('change', ev => {
+        if (ev.target.name !== 'level') return;
+        fm.querySelectorAll('.lv-pick .seg-btn').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+        fm.querySelector('.lv-sub').textContent = LEVELS[ev.target.value].sub + '. Weitere Module kannst du jederzeit im Einsatz zuschalten.';
+      });
       const use = (r, how) => {
         const n = r ? Object.values(r).filter(Boolean).length : 0;
         if (n < 2) { st.textContent = how === 'foto' ? 'Fax nicht lesbar – bitte gerade, formatfüllend und ohne Schatten fotografieren.' : 'Nichts erkannt – bitte prüfen.'; return; }
@@ -101,7 +108,9 @@ $('#newBtn').addEventListener('click', async () => {
       { label: 'Anlegen', cls: 'primary', onClick: api => {
         const f = new FormData(api.body.querySelector('form'));
         const title = f.get('title').trim();
-        const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: fax?.stichwort || '' });
+        const level = LEVELS[f.get('level')] ? f.get('level') : newLevel();
+        prefs.level = level; savePrefs();
+        const e = createEinsatz({ title: title || 'Einsatz ' + now.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }), ort: f.get('ort').trim(), stichwort: fax?.stichwort || '', level });
         if (fax) applyFax(e, fax);
         openEinsatz(e.id, true);
         if (mode === 'new') startForUnit(S.e);
@@ -161,7 +170,9 @@ function openEinsatz(id, fresh = false) {
   setCurrent(e);
   document.body.dataset.screen = 'editor';
   $('#eTitle').textContent = e.title;
-  setMode('menu');
+  applyLevel();
+  // Nur Doku: gleich in die Dokumentation, sonst Übersicht
+  setMode(lvOf(e) === 'doku' ? 'doku' : 'menu');
   syncConnect(S.e);
   startRecording();
   unitTrack(); unitRender();
@@ -169,6 +180,8 @@ function openEinsatz(id, fresh = false) {
 }
 
 function setMode(m) {
+  // Bereich gehört zu einer höheren Stufe (z. B. Aufzeichnung ansehen → Präsentation): Stufe automatisch erweitern
+  if (S.e && !allowed(m)) { setLevel(MODE_LV[m] === 2 ? 'karte' : 'gross', false); toast(`Umfang erweitert: ${LEVELS[lvOf(S.e)].name}`); }
   if (m !== 'present') S.view = null;
   if (m === 'map' || m === 'floor') lastMapSub = m;
   document.body.dataset.mode = m;
@@ -232,8 +245,10 @@ async function buildReport() {
   const e = S.e; if (!e) return null;
   const pages = [];
   const add = async (title, p) => { try { const j = await toJpegData(await p); if (j) pages.push({ title, ...j }); } catch (err) { console.warn('Bericht', title, err); } };
-  await add('Lagekarte', mapReportBlob());
-  await add('Grundriss', floorsReportBlob());
+  // Nur-Doku-Einsatz: leere Lagekarte/Grundriss nicht ins Tagebuch
+  const slim = lvOf(e) === 'doku';
+  if (!slim || e.map.objects.length || e.map.image) await add('Lagekarte', mapReportBlob());
+  if (!slim || e.floors.some(f => (f.items || []).length || (f.walls || []).length)) await add('Grundriss', floorsReportBlob());
   if ((e.forces || []).length || (e.sections || []).length) await add('Funkskizze / Einsatzabschnitte', radioReportBlob());
   const secName = id => id === 'el' ? 'Einsatzleitung' : (e.sections || []).find(s => s.id === id)?.name || 'nicht zugeordnet';
   const t = forceTotals(e);
@@ -293,6 +308,50 @@ function closedDlg(fresh = false) {
   });
 }
 
+// ---------------------------------------------------------------- Stufen (Umfang des Einsatzes)
+// Kleine Lagen: nur Doku oder Lagekarte. Bei Bedarf hochstufen – Daten bleiben immer erhalten,
+// beim Zurückstufen werden die Bereiche nur ausgeblendet. Alte Einsätze ohne Stufe = „Große Lage“.
+const LEVELS = {
+  doku: { n: 1, name: 'Doku', sub: 'Nur Dokumentation: Fotos, Einsatztagebuch, Messprotokoll' },
+  karte: { n: 2, name: 'Lagekarte', sub: 'Lagekarte mit Grundriss, Feuerwehrplänen, Einsatzverlauf und Doku' },
+  gross: { n: 3, name: 'Große Lage', sub: 'Alles: zusätzlich Kräfte, Funkskizze, Wetter und Präsentation' },
+};
+const MODE_LV = { menu: 1, doku: 1, map: 2, floor: 2, forces: 3, radio: 3, weather: 3, present: 3 };
+function lvOf(e) { return LEVELS[e?.level] ? e.level : 'gross'; }
+function newLevel() { return LEVELS[prefs.level] ? prefs.level : 'karte'; }
+const allowed = m => (MODE_LV[m] || 1) <= LEVELS[lvOf(S.e)].n;
+const lvBars = k => `<span class="lv-bars">${[1, 2, 3].map(i => `<i class="${i <= LEVELS[k].n ? 'on' : ''}"></i>`).join('')}</span>`;
+
+function applyLevel() {
+  if (!S.e) return;
+  const lv = lvOf(S.e);
+  document.body.dataset.level = lv;
+  $('#levelBtn').innerHTML = `${lvBars(lv)}<span>${LEVELS[lv].name}</span>${lv !== 'gross' ? '<b>+</b>' : ''}`;
+  $('#levelBtn').title = lv === 'gross' ? 'Umfang ändern' : 'Weitere Module zuschalten';
+  const md = document.body.dataset.mode;
+  if (document.body.dataset.screen === 'editor' && md && !allowed(md)) setMode(lv === 'doku' ? 'doku' : 'menu');
+}
+function setLevel(lv, go = true) {
+  if (!S.e || !LEVELS[lv] || lvOf(S.e) === lv) return;
+  const up = LEVELS[lv].n > LEVELS[lvOf(S.e)].n;
+  commit(x => { x.level = lv; x.log.push({ id: uid(), t: Date.now(), text: `${up ? 'Lage erweitert' : 'Umfang reduziert'}: ${LEVELS[lv].name}` }); });
+  applyLevel();
+  if (go) setMode(lv === 'doku' ? 'doku' : 'menu');
+}
+function levelDlg() {
+  if (!S.e) return;
+  const cur = lvOf(S.e);
+  const sh = sheet({ title: 'Umfang des Einsatzes', body: `
+    <div class="hint">Für kleine Einsätze reicht oft die Doku oder die Lagekarte. Bei größeren Lagen schaltest du weitere Module dazu. Es geht nichts verloren: beim Zurückstufen werden Bereiche nur ausgeblendet.</div>
+    <div class="list lv-list">${Object.entries(LEVELS).map(([k, l]) => `<button class="list-btn lv-opt${k === cur ? ' on' : ''}" data-lv="${k}">${lvBars(k)}<span><b>Stufe ${l.n}: ${l.name}</b><small>${l.sub}</small></span>${k === cur ? '<em>aktuell</em>' : ''}</button>`).join('')}</div>
+    ${unitReady() ? '<div class="hint">Die Stufe gilt für alle verbundenen Tablets dieses Einsatzes.</div>' : ''}` });
+  sh.body.addEventListener('click', ev => {
+    const k = ev.target.closest('[data-lv]')?.dataset.lv; if (!k) return;
+    sh.close(); setLevel(k);
+  });
+}
+$('#levelBtn').addEventListener('click', levelDlg);
+
 // ---------------------------------------------------------------- Startmenü (Kacheln)
 let autoSearch = false, lastMapSub = 'map';
 const TI = d => `<svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -332,16 +391,18 @@ function renderMenu() {
       <p class="muted">angelegt ${fmtDateTime(start)} · seit ${dur >= 60 ? Math.floor(dur / 60) + ' h ' : ''}${dur % 60} min</p></div>
       <div class="menu-head-btns"><button class="btn" data-menu="meta">Einsatzdaten</button>
       ${e.closed ? `<button class="btn" data-menu="closed">Abgeschlossen ${hhmm(e.closed)} · Export</button>` : '<button class="btn primary" data-menu="close">Einsatz abschließen</button>'}</div></div>
-    <div class="tiles">${tiles.map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
-    <div class="tiles small">
+    <div class="tiles">${tiles.filter(([m]) => allowed(m === 'plans' || m === 'log' ? 'map' : m)).map(([m, name, sub, c]) => `<button class="tile" ${m === 'log' || m === 'plans' ? `data-menu="${m}"` : `data-go="${m}"`} style="--c:${c}"><span class="tile-ic">${TILE_ICONS[m]}</span><b>${name}</b><small>${esc(sub)}</small></button>`).join('')}</div>
+    ${allowed('map') ? `<div class="tiles small">
       <button class="tile" data-menu="rec" style="--c:#6b7280"><span class="tile-ic">${TILE_ICONS.rec}</span><b>Aufzeichnungen</b><small>${prefs.recMin ? `automatisch alle ${prefs.recMin} min` : 'automatisch aus'}</small></button>
-    </div>
+    </div>` : ''}
+    ${lvOf(e) !== 'gross' ? `<button class="lv-more" data-menu="level">${lvBars(lvOf(e))}<span><b>Lage größer? Weitere Module zuschalten</b><small>${lvOf(e) === 'doku' ? 'Lagekarte mit Grundriss und Feuerwehrplänen, später Kräfte, Funkskizze, Wetter, Präsentation' : 'Kräfte, Funkskizze, Wetter und Präsentation'} – alle Daten bleiben erhalten</small></span><b class="lv-plus">+</b></button>` : ''}
     <p class="hint">Zwischen den Bereichen wechselst du jederzeit oben in der Leiste; das Kachel-Symbol ganz links bringt dich hierher zurück.</p></div>`;
 }
 $('#menuView').addEventListener('click', e => {
   const go = e.target.closest('[data-go]')?.dataset.go; if (go) return setMode(go);
   const a = e.target.closest('[data-menu]')?.dataset.menu;
   if (a === 'meta') editMeta();
+  if (a === 'level') levelDlg();
   if (a === 'rec') recordDlg();
   if (a === 'plans') planLibDlg();
   if (a === 'close') closeEinsatz();
@@ -403,6 +464,7 @@ recState.onView = snap => {
 onChange(() => {
   if (!S.e) return;
   $('#eTitle').textContent = S.e.title;
+  if (document.body.dataset.level !== lvOf(S.e)) applyLevel();
   $('#undoBtn').disabled = !S.undo.length;
   $('#redoBtn').disabled = !S.redo.length;
   const md = document.body.dataset.mode;
@@ -413,7 +475,7 @@ onChange(() => {
 });
 
 window.addEventListener('lk:mode', e => setMode(e.detail));
-$('#windBox').addEventListener('click', () => { if (document.body.dataset.mode === 'map') setMode('weather'); });
+$('#windBox').addEventListener('click', () => { if (document.body.dataset.mode === 'map' && allowed('weather')) setMode('weather'); });
 $('#modeSeg').addEventListener('click', e => {
   const b = e.target.closest('[data-mode]'); if (!b) return;
   // „Lagekarte“ öffnet die zuletzt benutzte Unteransicht (Karte oder Grundriss)
@@ -444,6 +506,7 @@ $('#menuBtn').addEventListener('click', () => {
   const sh = sheet({ title: 'Einstellungen', body: `
     <label class="check"><input type="checkbox" name="penOnly" ${prefs.penOnly ? 'checked' : ''}> Nur Apple Pencil zeichnet <small>(Finger verschieben und zoomen immer)</small></label>
     <div class="list">
+      <button class="list-btn" data-a="level">Umfang des Einsatzes (Stufe: ${LEVELS[lvOf(S.e)].name})…</button>
       <button class="list-btn" data-a="unit">Einheit (Tablets automatisch verbinden)…</button>
       <button class="list-btn" data-a="sb">Supabase-Verbindung einrichten…</button>
       <button class="list-btn" data-a="rec">Aufzeichnungen (Lagekarte + Grundriss)…</button>
@@ -462,6 +525,7 @@ $('#menuBtn').addEventListener('click', () => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     sh.close();
     if (a === 'sb') setupDlg();
+    if (a === 'level') levelDlg();
     if (a === 'meta') editMeta();
     if (a === 'rec') recordDlg();
     if (a === 'unit') unitDlg();
@@ -511,6 +575,9 @@ function privacy() {
 
 function help() {
   sheet({ title: 'Kurzanleitung', wide: true, body: `<div class="help">
+    <h4>Umfang (Stufen)</h4>
+    <ul><li>Beim Anlegen wählst du den Umfang: <b>Doku</b> (nur Dokumentation), <b>Lagekarte</b> (Karte, Grundriss, Feuerwehrpläne, Einsatzverlauf + Doku) oder <b>Große Lage</b> (zusätzlich Kräfte, Funkskizze, Wetter, Präsentation).</li>
+    <li>Wird die Lage größer: oben auf das Stufen-Symbol neben den Bereichen tippen und erweitern. Alles bisher Erfasste bleibt erhalten; der Wechsel steht im Einsatzverlauf und gilt für alle verbundenen Tablets.</li></ul>
     <h4>Lagekarte</h4>
     <ul><li><b>Zeichen</b>: Taktisches Zeichen wählen, dann auf die Karte tippen (mehrfach möglich).</li>
     <li><b>Pfeil, Linie, Absperrung, Bereich, Freihand</b>: mit Finger oder Apple Pencil zeichnen. Farbe unten in der Werkzeugleiste.</li>
@@ -563,7 +630,7 @@ window.addEventListener('beforeunload', () => { if (S.e) persist(); });
 
 // Service Worker: bei jedem Öffnen und Zurückkehren in die App nach Updates suchen,
 // neue Version übernimmt sofort und die Seite lädt einmal neu
-export const APP_VERSION = '38';
+export const APP_VERSION = '39';
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;

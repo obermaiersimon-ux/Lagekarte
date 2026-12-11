@@ -29,18 +29,18 @@ export function saveEinsatz(e) {
     throw err;
   }
   const list = listEinsaetze().filter(x => x.id !== e.id);
-  list.unshift({ id: e.id, title: e.title, ort: e.ort, created: e.created, updated: e.updated, closed: e.closed || null });
+  list.unshift({ id: e.id, title: e.title, ort: e.ort, created: e.created, updated: e.updated, closed: e.closed || null, level: e.level || 'gross' });
   writeIndex(list);
 }
 export function deleteEinsatz(id) {
   localStorage.removeItem(PRE + id); localStorage.removeItem('lk:sync:' + id);
   writeIndex(listEinsaetze().filter(x => x.id !== id));
 }
-export function createEinsatz({ title, ort = '', stichwort = '' }) {
+export function createEinsatz({ title, ort = '', stichwort = '', level = 'karte' }) {
   const now = Date.now();
   const e = {
     v: 1, id: uid(), title: title || 'Einsatz ' + new Date(now).toLocaleString('de-DE'),
-    ort, stichwort, created: now, updated: now,
+    ort, stichwort, created: now, updated: now, level,
     map: { center: null, zoom: null, base: 'hybrid', objects: [] },
     log: [{ id: uid(), t: now, text: 'Einsatz angelegt' + (stichwort ? ' – ' + stichwort : '') }],
     floors: [blankFloor('EG')],
