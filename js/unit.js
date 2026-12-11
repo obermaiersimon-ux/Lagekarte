@@ -8,6 +8,7 @@ import { S, prefs, savePrefs, saveEinsatz, commit } from './state.js';
 import { uid, toast, sheet, esc, $, confirmDlg, promptDlg } from './util.js';
 import { configured, setupDlg, api, sbError, newRoom, connect as syncConnect, join as syncJoin } from './sync.js';
 import { symbolById } from './symbols.js';
+import { TYPES } from './kraefte.js';
 import * as E2E from './e2e.js';
 import { showQR, scanQR } from './qr.js';
 
@@ -48,7 +49,11 @@ async function connectUnit() {
   try { sb = await api(); } catch (err) { ustate = navigator.onLine === false ? 'offline' : 'err'; render(); return; }
   // Beitritt bestätigen (legt das Gerät an bzw. aktualisiert Namen); Ergebnis: Rolle + Freigabe
   const { data, error } = await sb.rpc('lk_join', { p_unit: U().id, p_key: U().key, p_dev: myName() });
-  if (error) { ustate = /ungültig|unbekannt/i.test(error.message) ? 'invalid' : 'err'; render(); return; }
+  if (error) {
+    // Gast nach Einsatzende entfernt: Verbindung komplett lösen (Schlüssel und Zugangsdaten der Einheit vergessen)
+    if (/ungültig|unbekannt/i.test(error.message) && U().role === 'guest') { guestDone(); return; }
+    ustate = /ungültig|unbekannt/i.test(error.message) ? 'invalid' : 'err'; render(); return;
+  }
   prefs.unit = { ...U(), name: data.name, role: data.role }; savePrefs();
   if (data.status === 'pending') { ustate = 'pending'; render(); clearInterval(poll); poll = setInterval(checkPending, 5000); return; }
   if (data.status === 'blocked') { ustate = 'blocked'; render(); return; }
@@ -73,6 +78,7 @@ async function checkPending() {
   const st = data?.[0]?.status;
   if (st === 'ok') { clearInterval(poll); toast('Freigegeben – dieses Tablet ist jetzt mit der Einheit verbunden', 4000); await connectUnit(); follow(true); }
   if (st === 'blocked') { clearInterval(poll); ustate = 'blocked'; render(); }
+  if (!st && U().role === 'guest') { clearInterval(poll); guestDone(); }
 }
 function disconnectUnit() {
   clearInterval(poll);
@@ -84,9 +90,15 @@ async function refresh() {
   if (ustate !== 'ok') return connectUnit();
   // Freigabe noch gültig? (gesperrt oder Gast nach Einsatzende)
   const { data } = await sb.from('lk_members').select('status').eq('unit', U().id).eq('uid', myUid());
-  if (data?.[0]?.status && data[0].status !== 'ok') { lostAccess(); return connectUnit(); }
+  if (!data?.[0] || data[0].status !== 'ok') { lostAccess(); return connectUnit(); }
   await fetchActive();
   if (isFixed()) loadMembers();
+}
+function guestDone() {
+  const n = U()?.name || 'Einheit';
+  if (S.e?.sync?.unit === U()?.id) app.home();
+  leave(true);
+  toast(`Gastzugang bei „${n}“ beendet – die Verbindung wurde getrennt`, 6000);
 }
 function lostAccess() {
   if (S.e?.sync?.unit === U()?.id) { toast('Zugriff auf die Einheit wurde beendet', 5000); app.home(); }
@@ -134,7 +146,51 @@ async function follow(force = false) {
   following = active.room;
   prefs.unitFollowed = active.room; savePrefs();
   toast(`Eingebucht in Einsatz „${active.title}“`, 4000);
-  try { await syncJoin(active.room, U().id, id => app.open(id)); } finally { following = null; }
+  try { await syncJoin(active.room, U().id, id => { app.open(id); addGuestForce(); }); } finally { following = null; }
+}
+// Gast meldet sich als Fahrzeug (Zeichen, Typ, Funkrufname) oder als Person/Führungskraft (Funktion, Name/Funkrufname)
+const ROLES = ['KBR', 'KBI', 'KBM', 'Kommandant (KDT)', 'stv. Kommandant', 'Einsatzleiter', 'Verbandsführer', 'Zugführer', 'Gruppenführer', 'Fachberater', 'Örtl. Einsatzleiter (ÖEL)', 'Pressesprecher', 'Sonstige'];
+function guestAsDlg() {
+  return new Promise(res => {
+    let done = false;
+    const sh = sheet({ title: 'Als Einheit eintragen', body: `<div class="hint"><b>Gast-Tablet:</b> Bitte zuerst eintragen, wer sich anmeldet. Damit wirst du in der Kräfteübersicht des Einsatzes geführt und kannst freigegeben werden.</div>
+      <div class="list"><button class="list-btn" data-k="veh">🚒 Als Fahrzeug (Fahrzeugtyp und Funkrufname)</button>
+      <button class="list-btn" data-k="person">👤 Als Person / Führungskraft (z. B. KBM, Kommandant)</button></div>` });
+    sh.onClose = () => { if (!done) res(null); };
+    sh.body.addEventListener('click', ev => {
+      const k = ev.target.closest('[data-k]')?.dataset.k; if (!k) return;
+      done = true; sh.close();
+      if (k === 'veh') app.vehicle?.(ok => {
+        const v = prefs.myVeh;
+        res(ok && v?.label ? { kind: 'veh', typ: v.text || '', label: v.label, key: v.key, sym: v.sym } : null);
+      }, { required: true, title: 'Als Fahrzeug eintragen', ok: 'Weiter', hint: 'Fahrzeug und Funkrufnamen eintragen.' });
+      else personDlg(res);
+    });
+  });
+}
+function personDlg(res) {
+  const p = prefs.guestAs?.kind === 'person' ? prefs.guestAs : {};
+  const body = document.createElement('form'); body.className = 'form'; body.onsubmit = e => e.preventDefault();
+  body.innerHTML = `<label>Funktion<select class="input" name="typ">${ROLES.map(r => `<option ${r === p.typ ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
+    <label>Name bzw. Funkrufname<input class="input" name="label" value="${esc(p.label || '')}" placeholder="z. B. Kater Erding 1/1 oder KBM Müller"></label>`;
+  let done = false;
+  const sh = sheet({ title: 'Als Person eintragen', body, buttons: [
+    { label: 'Abbrechen' },
+    { label: 'Weiter', cls: 'primary', onClick: () => {
+      const f = new FormData(body), label = f.get('label').trim();
+      if (!label) { toast('Bitte Name oder Funkrufnamen eintragen', 3500); return false; }
+      done = true; res({ kind: 'person', typ: f.get('typ'), label, key: p.key || Math.random().toString(36).slice(2, 10) });
+    } }] });
+  sh.onClose = () => { if (!done) res(null); };
+}
+// Gast-Fahrzeug einmalig in die Kräfteübersicht des Einsatzes eintragen (Status Anfahrt, noch nicht auf der Karte)
+function addGuestForce() {
+  const g = prefs.guestAs;
+  if (U()?.role !== 'guest' || !g?.label || !S.e) return;
+  if ((S.e.forces || []).some(f => f.guestKey === g.key)) return;
+  const d = g.kind === 'person' ? [1, 0, 0, 0] : TYPES[g.typ] || [0, 1, 2, 0];
+  commit(e => { e.forces ||= []; e.forces.push({ id: uid(), t: Date.now(), typ: g.typ || '', name: g.label, org: 'fw', staerke: d.slice(0, 3), pa: d[3], status: 'anfahrt', sec: null, funk: '', auftrag: '', guestKey: g.key, ...(g.kind === 'person' ? { person: true, sym: 'fw-fk' } : {}) });
+    e.log.push({ id: uid(), t: Date.now(), text: `Gast eingebucht: ${g.label}${g.typ ? ' (' + g.typ + ')' : ''}` }); });
 }
 async function writeActive(a) {
   const u = Date.now();
@@ -176,7 +232,7 @@ export async function startForUnit(e) {
 }
 export async function endForAll() {
   if (!active) return;
-  if (!await confirmDlg(`Einsatz „${active.title}“ für alle Tablets beenden? Die Daten bleiben auf allen Geräten gespeichert, die Kopie auf dem Server wird gelöscht. Gast-Tablets verlieren ihre Freigabe.`, 'Beenden', true)) return;
+  if (!await confirmDlg(`Einsatz „${active.title}“ für alle Tablets beenden? Die Daten bleiben auf allen Geräten gespeichert, die Kopie auf dem Server wird gelöscht. Gast-Tablets werden komplett getrennt.`, 'Beenden', true)) return;
   const t = active.title, room = active.room;
   if (S.e?.sync?.room === active.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `Einsatz beendet (${myName()})` }));
   await new Promise(r => setTimeout(r, 800));   // Eintrag noch übertragen
@@ -213,12 +269,19 @@ async function inviteLink(kind) {
   const { data, error } = await sb.rpc('lk_keys', { p_unit: U().id, p_renew: false });
   if (error) { toast(error.message, 4000); return null; }
   const key = kind === 'fixed' ? data.fixed_key : data.guest_key;
-  return `${location.origin + location.pathname}#unit=${encodeURIComponent(U().id)}&k=${key}&n=${encodeURIComponent(U().name)}&e=${U().ek}&sb=${encodeURIComponent(btoa(prefs.sb.url + '|' + prefs.sb.key))}`;
+  return `${location.origin + location.pathname}#unit=${encodeURIComponent(U().id)}&k=${key}&n=${encodeURIComponent(U().name)}&e=${U().ek}${kind === 'guest' ? '&g=1' : ''}&sb=${encodeURIComponent(btoa(prefs.sb.url + '|' + prefs.sb.key))}`;
 }
 export async function joinUnit(input) {
   const s = String(input || '').trim();
   const m = s.match(/unit=([^&\s]+)/), k = s.match(/[#&]k=([^&\s]+)/), n = s.match(/[#&]n=([^&\s]+)/), sbm = s.match(/sb=([^&\s]+)/), ek = s.match(/[#&]e=([A-Za-z0-9_-]{40,})/);
   if (!m || !k || !ek) return toast('Bitte den vollständigen, aktuellen Einladungslink einfügen', 4000);
+  // Gäste tragen sich zuerst als Einheit ein (Fahrzeug + Funkrufname) – so sehen Freigabe und Kräfteübersicht, wer kommt
+  const guest = /[#&]g=1/.test(s);
+  if (guest) {
+    const as = await guestAsDlg();
+    if (!as) return toast('Beitritt abgebrochen', 3000);
+    prefs.guestAs = as; prefs.devName = [as.label, as.typ].filter(Boolean).join(' · '); savePrefs();
+  }
   if (sbm) { try { const [url, key] = atob(decodeURIComponent(sbm[1])).split('|'); if (url && key) prefs.sb = { url, key }; } catch {} }
   prefs.unit = { id: decodeURIComponent(m[1]), key: k[1], ek: ek[1], name: n ? decodeURIComponent(n[1]) : 'Einheit', role: null };
   delete prefs.unitActive; delete prefs.unitFollowed; active = null; activeU = 0;
@@ -248,7 +311,9 @@ function nameDlg() {
     track(); notifyMembers(); unitDlg();
   });
 }
-function leave() {
+function leave(guest = false) {
+  if (!guest && sb && U()?.id) sb.rpc('lk_leave', { p_unit: U().id }).then(() => {}, () => {});
+  if (guest || U()?.role === 'guest') { delete prefs.sb; delete prefs.guestAs; }   // Gäste behalten keine Zugangsdaten der fremden Einheit
   disconnectUnit(); delete prefs.unit; delete prefs.unitActive; delete prefs.unitFollowed; active = null; members = []; savePrefs(); render();
 }
 
@@ -294,7 +359,7 @@ export async function unitDlg() {
       <span class="role-chip ${m.role}">${m.role === 'fixed' ? 'Stammgerät' : 'Gast'}</span>
       <span class="dev-act">${m.status === 'pending' ? '<small class="warn">wartet auf Freigabe</small>' : m.status === 'blocked' ? '<small>gesperrt</small>' : `<small>${onl.has(m.uid) ? (inE.has(m.uid) ? 'im Einsatz' : 'online') : 'offline'}</small>`}
       ${fixed && m.uid !== myUid() ? (m.status === 'pending' ? '<button class="btn small primary" data-m="ok">Freigeben</button><button class="btn small" data-m="blocked">Ablehnen</button>'
-        : m.status === 'ok' ? '<button class="btn small" data-m="blocked">Sperren</button>' : '<button class="btn small" data-m="ok">Entsperren</button>') : ''}</span></div>`;
+        : m.status === 'ok' ? '<button class="btn small" data-m="blocked">Sperren</button>' : '<button class="btn small" data-m="ok">Entsperren</button>') + '<button class="btn small danger" data-m="remove">Entfernen</button>' : ''}</span></div>`;
   const hostCands = list.filter(m => m.role === 'fixed' && m.status === 'ok' && m.uid !== myUid() && onl.has(m.uid));
   const body = `<div class="hint">Einheit <b>${esc(U().name)}</b> · ${st} · dieses Tablet: ${U().role === 'fixed' ? 'Stammgerät' : 'Gast'}</div>
     ${active ? `<div class="unit-active"><b>${esc(active.title)}</b><span>seit ${hhmm(active.started)} · Host: ${esc(active.hostName)}${host ? ' (dieses Tablet)' : ''}</span></div>` : '<div class="hint">Kein Einsatz offen. Der nächste „Neuer Einsatz“ wird für alle Tablets gestartet.</div>'}
@@ -304,7 +369,8 @@ export async function unitDlg() {
       ${active && S.e?.sync?.room !== active.room ? '<button class="list-btn" data-a="open">Zum laufenden Einsatz</button>' : ''}
       ${active && !host && fixed ? '<button class="list-btn" data-a="take">Host-Rolle übernehmen</button>' : ''}
       ${active && host ? '<button class="list-btn danger" data-a="end">Einsatz für alle beenden</button>' : ''}
-      ${fixed ? '<button class="list-btn" data-a="inv-fixed">Stammgerät hinzufügen (Link teilen – ohne Freigabe)</button><button class="list-btn" data-a="inv-guest">Gast-Tablet einladen (Link teilen – Freigabe nötig)</button>' : ''}
+      ${fixed ? '<button class="list-btn" data-a="inv-fixed">Stammgerät hinzufügen (Link teilen – ohne Freigabe)</button>' : ''}
+      ${fixed && active ? '<button class="list-btn" data-a="inv-guest">Gast-Tablet für diesen Einsatz einladen (Freigabe nötig)</button>' : ''}
       <button class="list-btn" data-a="name">Name dieses Tablets: ${esc(myName())}</button>
       ${fixed ? '<button class="list-btn" data-a="renew">Einladungslinks erneuern (alte Links ungültig)</button>' : ''}
       <button class="list-btn danger" data-a="leave">Einheit auf diesem Tablet verlassen</button>
@@ -314,6 +380,13 @@ export async function unitDlg() {
     const mb = ev.target.closest('[data-m]');
     if (mb) {
       const m = list.find(x => x.uid === mb.closest('[data-uid]').dataset.uid); if (!m) return;
+      if (mb.dataset.m === 'remove') {
+        if (!await confirmDlg(`${m.name} aus der Einheit entfernen? ${m.role === 'fixed' ? 'Mit einem gültigen Stammgerät-Link kann es wieder beitreten – soll das verhindert werden, vorher „Sperren“ oder danach Links erneuern.' : 'Das Gast-Tablet wird getrennt.'}`, 'Entfernen', true)) return;
+        const { error } = await sb.rpc('lk_remove_member', { p_unit: U().id, p_uid: m.uid });
+        if (error) return toast(sbError(error), 5000);
+        if (S.e?.sync?.room && active?.room === S.e.sync.room) commit(e => e.log.push({ id: uid(), t: Date.now(), text: `Tablet ${m.name} entfernt` }));
+        notifyMembers(); sh.close(); await loadMembers(); unitDlg(); return;
+      }
       if (mb.dataset.m === 'blocked' && m.status === 'ok' && !await confirmDlg(`${m.name} sperren? Das Tablet verliert sofort den Zugriff auf Einheit und Einsätze.`, 'Sperren', true)) return;
       sh.close(); await setMember(m, mb.dataset.m); unitDlg(); return;
     }
@@ -325,7 +398,7 @@ export async function unitDlg() {
       const title = a === 'inv-fixed' ? `Lagekarte – Stammgerät ${U().name}` : `Lagekarte – Gast bei ${U().name}`;
       window.__lastInvite = l;
       showQR(a === 'inv-fixed' ? 'Stammgerät hinzufügen' : 'Gast-Tablet einladen', l,
-        `Auf dem neuen Tablet in der App: „Einheit einrichten“ → „Einladungs-QR-Code scannen“. ${a === 'inv-fixed' ? 'Der Code gibt vollen Zugriff – nicht fotografieren oder weitergeben.' : 'Das Gast-Tablet muss danach hier freigegeben werden.'}`,
+        `Auf dem neuen Tablet in der App: „Einheit einrichten“ → „Einladungs-QR-Code scannen“. ${a === 'inv-fixed' ? 'Der Code gibt vollen Zugriff – nicht fotografieren oder weitergeben.' : 'Das Gast-Tablet muss danach hier freigegeben werden. Der Gastzugang endet automatisch mit dem Einsatz.'}`,
         [{ label: 'Link teilen…', onClick: () => { if (navigator.share) navigator.share({ title, url: l }).catch(() => {}); else navigator.clipboard?.writeText(l).then(() => toast('Link kopiert'), () => toast(l, 8000)); return false; } },
          { label: 'Fertig', cls: 'primary' }]);
       return;

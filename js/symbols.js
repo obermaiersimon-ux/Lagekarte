@@ -151,6 +151,7 @@ export const SYMBOLS = [
 
   // Einheiten & Führung
   { id: 'el', cat: 'einh', name: 'Einsatzleitung', svg: dv({ grundzeichen: 'befehlsstelle', organisation: 'fuehrung' }, 'EL'), editableText: true },
+  { id: 'fw-fk', cat: 'einh', name: 'Führungskraft', svg: dv({ grundzeichen: 'person', organisation: 'feuerwehr', funktion: 'fuehrungskraft' }, ''), editableText: true },
   { id: 'ea', cat: 'einh', name: 'Einsatzabschnitt', svg: dv({ grundzeichen: 'befehlsstelle', organisation: 'fuehrung' }, 'EA'), editableText: true },
   { id: 'fw-trupp', cat: 'einh', name: 'Trupp', svg: fwEinheit('trupp', ''), editableText: true },
   { id: 'fw-staffel', cat: 'einh', name: 'Staffel', svg: fwEinheit('staffel', ''), editableText: true },
